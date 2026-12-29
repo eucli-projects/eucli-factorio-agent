@@ -1,0 +1,393 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"eucli-factorio-agent/internal/exitcode"
+	"eucli-factorio-agent/internal/protocol"
+)
+
+func TestAllToolHandlersRoutingAndValidation(t *testing.T) {
+	tr := &stubTransport{
+		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{
+				"action":   req.Action,
+				"actor_id": req.ActorID,
+				"args":     req.Args,
+			})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 500, Data: raw}, nil
+		},
+		readFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{
+				"read_action": req.Action,
+				"actor_id":    req.ActorID,
+				"args":        req.Args,
+			})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 500, Data: raw}, nil
+		},
+	}
+
+	srv := newTestServer(t, tr, ServerConfig{BoundActor: "eng-1"})
+	srv.svc.SetLease("eng-1", 4)
+
+	cases := []struct {
+		tool       string
+		args       map[string]any
+		wantSubstr string
+	}{
+		{
+			tool:       "actor_claim",
+			args:       map[string]any{"release": true, "destroy": true},
+			wantSubstr: `"action":"actor_release"`,
+		},
+		{
+			tool:       "actor_status",
+			args:       map[string]any{"include_events": true},
+			wantSubstr: `"events_summary"`,
+		},
+		{
+			tool:       "actor_mine",
+			args:       map[string]any{"position": map[string]any{"x": 1, "y": 2}, "count": 5, "wait_ms": 0},
+			wantSubstr: `"action":"actor_mine"`,
+		},
+		{
+			tool:       "actor_craft",
+			args:       map[string]any{"recipe": "iron-gear-wheel", "count": 2, "wait_ms": 0},
+			wantSubstr: `"action":"actor_craft"`,
+		},
+		{
+			tool:       "actor_place",
+			args:       map[string]any{"name": "transport-belt", "position": map[string]any{"x": 0, "y": 0}, "mode": "line", "count": 4, "direction": "east"},
+			wantSubstr: `"action":"actor_place"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "set_recipe", "unit_number": 10, "recipe": "iron-gear-wheel"},
+			wantSubstr: `"action":"actor_configure"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "construct", "position": map[string]any{"x": 0, "y": 0}, "radius": 16, "wait_ms": 0},
+			wantSubstr: `"action":"actor_construct"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "repair", "unit_number": 11, "wait_ms": 0},
+			wantSubstr: `"action":"actor_repair"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "vehicle_enter", "unit_number": 12},
+			wantSubstr: `"op":"enter"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "vehicle_exit"},
+			wantSubstr: `"op":"exit"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "vehicle_drive", "acceleration": "accelerating", "ticks": 30, "wait_ms": 0},
+			wantSubstr: `"op":"drive"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "space_travel", "travel_op": "board_rocket", "platform": "orbit-1"},
+			wantSubstr: `"action":"space_travel"`,
+		},
+		{
+			tool:       "actor_configure",
+			args:       map[string]any{"op": "emergency_reset", "reason": "all-clear"},
+			wantSubstr: `"action":"emergency_reset"`,
+		},
+		{
+			tool:       "task_cancel",
+			args:       map[string]any{"emergency_stop": true, "reason": "safety"},
+			wantSubstr: `"action":"emergency_stop"`,
+		},
+		{
+			tool:       "task_cancel",
+			args:       map[string]any{"emergency_reset": true, "reason": "resume"},
+			wantSubstr: `"action":"emergency_reset"`,
+		},
+		{
+			tool:       "blueprint_plan",
+			args:       map[string]any{"op": "encode", "raw": map[string]any{"blueprint": map[string]any{"label": "enc"}}},
+			wantSubstr: `"blueprint":"0`,
+		},
+		{
+			tool:       "blueprint_plan",
+			args:       map[string]any{"op": "get_occupancy", "position": map[string]any{"x": 0, "y": 0}, "radius": 8},
+			wantSubstr: `"read_action":"blueprint_plan"`,
+		},
+		{
+			tool:       "blueprint_plan",
+			args:       map[string]any{"op": "annotate", "position": map[string]any{"x": 1, "y": 1}, "text": "smelter"},
+			wantSubstr: `"action":"world_annotate"`,
+		},
+		{
+			tool:       "blueprint_plan",
+			args:       map[string]any{"op": "queue_submit", "steps": []any{map[string]any{"action": "actor_move"}}, "expected_revision": 1},
+			wantSubstr: `"action":"queue_submit"`,
+		},
+		{
+			tool:       "blueprint_plan",
+			args:       map[string]any{"op": "place_ghosts", "position": map[string]any{"x": 5, "y": 5}},
+			wantSubstr: `"action":"blueprint_plan"`,
+		},
+	}
+
+	for _, tc := range cases {
+		resp := callToolDirect(t, srv, tc.tool, tc.args)
+		res := decodeToolCallResult(t, resp)
+		if res.IsError {
+			t.Fatalf("tool %s(%+v) failed: %+v", tc.tool, tc.args, res)
+		}
+		if !strings.Contains(res.Content[0].Text, tc.wantSubstr) {
+			t.Fatalf("tool %s output %s missing %q", tc.tool, res.Content[0].Text, tc.wantSubstr)
+		}
+	}
+
+	// Protocol-level JSON-RPC errors (-32601 method not found, -32602 invalid tools/call params, -32700 parse error).
+	badMethodResp := srv.HandleRequest(context.Background(), JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"m1"`),
+		Method:  "resources/unknown",
+	})
+	if badMethodResp.Error == nil || badMethodResp.Error.Code != JSONRPCMethodNotFound {
+		t.Fatalf("expected -32601 for unknown method, got %+v", badMethodResp)
+	}
+
+	badParamsResp := srv.HandleRequest(context.Background(), JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"p1"`),
+		Method:  "tools/call",
+		Params:  json.RawMessage(`{}`),
+	})
+	if badParamsResp.Error == nil || badParamsResp.Error.Code != JSONRPCInvalidParams {
+		t.Fatalf("expected -32602 for missing tool name, got %+v", badParamsResp)
+	}
+
+	// Malformed JSON line over stdio emits -32700 cleanly without crashing.
+	var out, errBuf bytes.Buffer
+	if err := ServeStdio(context.Background(), srv, strings.NewReader("{bad-json\n"), &out, &errBuf); err != nil {
+		t.Fatalf("ServeStdio should recover from malformed JSON line, got %v", err)
+	}
+	var parseErrResp JSONRPCResponse
+	if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &parseErrResp); err != nil || parseErrResp.Error == nil || parseErrResp.Error.Code != JSONRPCParseError {
+		t.Fatalf("expected -32700 parse error frame, got %q", out.String())
+	}
+}
+
+func TestMCPRunStdioOfflineWithDataFileFlag(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "offline-data")
+	stdin := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"proto_query","arguments":{"mode":"recipe","name":"iron-gear-wheel"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"actor_list","arguments":{}}}`,
+	}, "\n") + "\n"
+
+	var stdout, stderr bytes.Buffer
+	code := RunWithContext(context.Background(), []string{
+		"--data-dir", dataDir,
+		"--transport", "stdio",
+		"--data-file", sampleDataRawPath(t),
+	}, strings.NewReader(stdin), &stdout, &stderr)
+	if code != exitcode.OK {
+		t.Fatalf("expected exit 0 in offline stdio mode, got %d (stderr=%q)", code, stderr.String())
+	}
+	byID := parseStdioResponses(t, stdout.Bytes())
+	if len(byID) != 3 {
+		t.Fatalf("expected 3 responses, got %d", len(byID))
+	}
+	// Offline proto_query succeeds using --data-file!
+	protoRes := decodeToolCallResult(t, byID["2"])
+	if protoRes.IsError || !strings.Contains(protoRes.Content[0].Text, `"iron-gear-wheel"`) {
+		t.Fatalf("offline proto_query via --data-file failed: %+v", protoRes)
+	}
+	// Live RCON tool in offline mode returns structured NO_TRANSPORT error envelope!
+	liveErr := decodeErrorEnvelope(t, decodeToolCallResult(t, byID["3"]))
+	if liveErr.Error.Code != "NO_TRANSPORT" || liveErr.Error.Effect != string(protocol.EffectNotHappened) {
+		t.Fatalf("expected structured NO_TRANSPORT in offline mode, got %+v", liveErr)
+	}
+}
+
+func TestPR7ReviewFieldPassthroughAndSchemas(t *testing.T) {
+	tr := &stubTransport{
+		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"action": req.Action, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 600, Data: raw}, nil
+		},
+		readFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"read_action": req.Action, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 600, Data: raw}, nil
+		},
+	}
+
+	srv := newTestServer(t, tr, ServerConfig{BoundActor: "eng-2"})
+	srv.svc.SetLease("eng-2", 7)
+
+	// 1. Verify Schema exposes all newly added properties and set_reflex op.
+	listResp := srv.HandleRequest(context.Background(), JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"schema-check"`),
+		Method:  "tools/list",
+	})
+	listRaw, _ := json.Marshal(listResp.Result)
+	var listRes ToolsListResult
+	if err := json.Unmarshal(listRaw, &listRes); err != nil {
+		t.Fatal(err)
+	}
+	schemaProps := make(map[string]map[string]any, len(listRes.Tools))
+	for _, td := range listRes.Tools {
+		props, _ := td.InputSchema["properties"].(map[string]any)
+		schemaProps[td.Name] = props
+	}
+	wantSchemaKeys := map[string][]string{
+		"world_observe":   {"names", "types", "center"},
+		"blueprint_plan":  {"dry_run", "plan_id", "names", "positions", "ghosts", "width", "height", "size", "tag", "clear", "ttl_ticks", "color", "guards"},
+		"actor_claim":     {"reflex_enabled"},
+		"actor_configure": {"reflex_enabled", "silo_position"},
+	}
+	for tool, keys := range wantSchemaKeys {
+		for _, k := range keys {
+			if _, ok := schemaProps[tool][k]; !ok {
+				t.Fatalf("tool %q schema missing property %q", tool, k)
+			}
+		}
+	}
+
+	// 2. Verify runtime passthrough into protocol.Request.Args for every review item.
+	checks := []struct {
+		name     string
+		tool     string
+		args     map[string]any
+		wantKeys []string
+	}{
+		{
+			name: "world_observe names/types/center",
+			tool: "world_observe",
+			args: map[string]any{
+				"names":  []any{"iron-ore", "copper-ore"},
+				"types":  []any{"resource", "tree"},
+				"center": map[string]any{"x": 10, "y": -5},
+			},
+			wantKeys: []string{"names", "types", "center"},
+		},
+		{
+			name: "blueprint_plan remove_ghosts dry_run/plan_id/names/positions/ghosts",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":        "remove_ghosts",
+				"dry_run":   true,
+				"plan_id":   "plan-42",
+				"names":     []any{"transport-belt"},
+				"positions": []any{map[string]any{"x": 1, "y": 2}},
+				"ghosts":    []any{map[string]any{"name": "inserter"}},
+			},
+			wantKeys: []string{"op", "dry_run", "plan_id", "names", "positions", "ghosts"},
+		},
+		{
+			name: "blueprint_plan find_buildable width/height/size",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":          "find_buildable",
+				"entity_name": "assembling-machine-2",
+				"width":       3,
+				"height":      3,
+				"size":        3,
+			},
+			wantKeys: []string{"op", "entity_name", "width", "height", "size"},
+		},
+		{
+			name: "blueprint_plan annotate tag/clear/ttl_ticks/radius/color/op",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":        "annotate",
+				"position":  map[string]any{"x": 4, "y": 8},
+				"text":      "iron-bus",
+				"tag":       "bus-1",
+				"clear":     false,
+				"ttl_ticks": 3600,
+				"radius":    2.5,
+				"color":     map[string]any{"r": 0, "g": 1, "b": 0, "a": 1},
+			},
+			wantKeys: []string{"op", "position", "text", "tag", "clear", "ttl_ticks", "radius", "color"},
+		},
+		{
+			name: "blueprint_plan queue_submit guards",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":                "queue_submit",
+				"steps":             []any{map[string]any{"action": "actor_move"}},
+				"expected_revision": 2,
+				"guards":            map[string]any{"min_health": 50},
+			},
+			wantKeys: []string{"steps", "expected_revision", "guards"},
+		},
+		{
+			name: "actor_claim reflex_enabled",
+			tool: "actor_claim",
+			args: map[string]any{
+				"actor_id":       "eng-2",
+				"reflex_enabled": true,
+			},
+			wantKeys: []string{"reflex_enabled"},
+		},
+		{
+			name: "actor_configure set_reflex reflex_enabled",
+			tool: "actor_configure",
+			args: map[string]any{
+				"op":             "set_reflex",
+				"reflex_enabled": false,
+			},
+			wantKeys: []string{"op", "reflex_enabled"},
+		},
+		{
+			name: "actor_configure space_travel silo_position",
+			tool: "actor_configure",
+			args: map[string]any{
+				"op":            "space_travel",
+				"travel_op":     "board_rocket",
+				"platform":      "vulcanus-express",
+				"silo_position": map[string]any{"x": 20, "y": -10},
+			},
+			wantKeys: []string{"op", "platform", "silo_position"},
+		},
+	}
+
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := callToolDirect(t, srv, tc.tool, tc.args)
+			res := decodeToolCallResult(t, resp)
+			if res.IsError {
+				t.Fatalf("unexpected error: %+v", res)
+			}
+			var env struct {
+				Data struct {
+					Args map[string]any `json:"args"`
+					Data struct {
+						Args map[string]any `json:"args"`
+					} `json:"data"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(res.Content[0].Text), &env); err != nil {
+				t.Fatalf("decode response failed: %v (%s)", err, res.Content[0].Text)
+			}
+			gotArgs := env.Data.Args
+			if len(gotArgs) == 0 {
+				gotArgs = env.Data.Data.Args
+			}
+			for _, k := range tc.wantKeys {
+				if _, ok := gotArgs[k]; !ok {
+					t.Fatalf("missing forwarded key %q in mod args (got=%+v, raw=%s)", k, gotArgs, res.Content[0].Text)
+				}
+			}
+		})
+	}
+}
