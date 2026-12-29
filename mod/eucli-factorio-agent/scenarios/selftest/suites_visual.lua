@@ -377,19 +377,28 @@ function M.run_actor_display_profile_test(st, surface, force)
     and find_marker_nameplate(char, "[AI] 铁匠晶晶") ~= nil
     and find_chart_tag_by_text(force, surface, "[AI] 铁匠晶晶") ~= nil
 
-  -- 3) Rich-text injection neutralization + UTF-8 byte-safe truncation (48 bytes = 16 Chinese chars).
+  -- 3) Rich-text injection neutralization + UTF-8 byte-safe truncation (48 bytes = 16 Chinese chars; never splits multi-byte char).
   local p_rt = H.rpc({
     v = 1, rid = "st4-prof-rt", actor_id = "prof_a", epoch = ep, action = "actor_configure",
     args = { op = "set_profile", display_name = "[img=item/iron-plate]铁匠", show_ai_tag = false }
   })
+  local rt_np_ok = find_marker_nameplate(char, "(img=item/iron-plate)铁匠") ~= nil
   local long_cn = string.rep("龙", 20) -- 60 UTF-8 bytes -> must truncate cleanly to 16 chars (48 bytes)
   local p_utf8 = H.rpc({
     v = 1, rid = "st4-prof-utf8", actor_id = "prof_a", epoch = ep, action = "actor_configure",
     args = { op = "set_profile", display_name = long_cn, show_ai_tag = false }
   })
+  local utf8_np_ok = find_marker_nameplate(char, string.rep("龙", 16)) ~= nil
+  local boundary_cn = string.rep("龙", 15) .. "A" .. "龙" -- 45 + 1 + 3 = 49 bytes -> must stop at 46 bytes
+  local p_utf8_edge = H.rpc({
+    v = 1, rid = "st4-prof-utf8-edge", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = boundary_cn, show_ai_tag = false }
+  })
   local sanitize_ok = p_rt and p_rt.ok and p_rt.data.display_name == "(img=item/iron-plate)铁匠"
-    and find_marker_nameplate(char, "(img=item/iron-plate)铁匠") ~= nil
+    and rt_np_ok
     and p_utf8 and p_utf8.ok and p_utf8.data.display_name == string.rep("龙", 16) and #p_utf8.data.display_name == 48
+    and utf8_np_ok
+    and p_utf8_edge and p_utf8_edge.ok and p_utf8_edge.data.display_name == (string.rep("龙", 15) .. "A") and #p_utf8_edge.data.display_name == 46
 
   -- 4) Empty string & clear_display_name restore actor_id; invalid color / empty set_profile fail fast.
   local p_empty = H.rpc({
