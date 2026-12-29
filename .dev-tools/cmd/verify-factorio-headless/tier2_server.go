@@ -70,8 +70,12 @@ func runTier2ServerE2E(absRoot, binPath string, budget time.Duration, stdout, st
 	}
 	defer func() { _ = srvProc.Stop() }()
 
+	var activeProbe *rconProbeClient
 	dumpLogsOnErr := func(runErr error) error {
 		if runErr != nil {
+			if activeProbe != nil {
+				dumpEngineDiagnostic(ctx, activeProbe, stderr)
+			}
 			_, _ = fmt.Fprintf(stderr, "--- factorio tier2 server logs (tail) ---\n%s\n", trimTail(srvLogs.String(), tier2ServerLogTailMax))
 		}
 		return runErr
@@ -83,6 +87,7 @@ func runTier2ServerE2E(absRoot, binPath string, budget time.Duration, stdout, st
 	if err != nil {
 		return dumpLogsOnErr(err)
 	}
+	activeProbe = probe
 	defer func() { _ = probe.Close() }()
 
 	cliDataDir := filepath.Join(env.workDir, "cli-data")

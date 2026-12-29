@@ -140,3 +140,16 @@ func verifyEngineTruth(ctx context.Context, client *rconProbeClient, expectedSta
 	recordPass(stdout, &passed, "rcon_truth_ghost_exists", ghostFound)
 	return passed, nil
 }
+
+func dumpEngineDiagnostic(ctx context.Context, client *rconProbeClient, w io.Writer) {
+	if client == nil || w == nil {
+		return
+	}
+	const diagLua = `local s=game.surfaces["nauvis"] local f=game.forces["player"] local n=0 local ch=0 for c in s.get_chunks() do n=n+1 if f.is_chunk_charted(s,{x=c.x,y=c.y}) then ch=ch+1 end end local ents=#s.find_entities_filtered({position={0,0},radius=32}) local chars={} for _,e in pairs(s.find_entities_filtered({name="character"})) do chars[#chars+1]={u=e.unit_number,f=e.force.name,x=e.position.x,y=e.position.y} end rcon.print(helpers.table_to_json({tick=game.tick,players=#game.players,chunks=n,charted=ch,c0_gen=s.is_chunk_generated({0,0}),c0_ch=f.is_chunk_charted(s,{0,0}),c0_vis=f.is_chunk_visible(s,{0,0}),ents32=ents,chars=chars,sf_hidden=f.is_surface_hidden(s)}))`
+	var raw json.RawMessage
+	if err := client.ExecLuaJSON(ctx, diagLua, &raw); err != nil {
+		_, _ = fmt.Fprintf(w, "--- factorio tier2 engine diagnostic failed: %v ---\n", err)
+		return
+	}
+	_, _ = fmt.Fprintf(w, "--- factorio tier2 engine diagnostic ---\n%s\n", string(raw))
+}
