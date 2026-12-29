@@ -228,15 +228,18 @@ func parseEFAResponse(rawOutput, expectedRID string) (efaProbeResp, error) {
 	return efaProbeResp{}, fmt.Errorf("marker %q not found in RCON output: %s", marker, trimTail(rawOutput, 400))
 }
 
-func waitForRCONReady(ctx context.Context, host string, port int, password string, stepDelay time.Duration, serverWait <-chan error) (*rconProbeClient, uint64, error) {
+func waitForRCONReady(ctx context.Context, host string, port int, password string, stepDelay time.Duration, srv *managedProcess) (*rconProbeClient, uint64, error) {
 	var lastErr error
 	for attempt := 1; ; attempt++ {
-		select {
-		case err := <-serverWait:
-			return nil, 0, fmt.Errorf("Factorio 无头服提前退出: %w", err)
-		case <-ctx.Done():
+		if srv != nil {
+			select {
+			case <-srv.Done():
+				return nil, 0, fmt.Errorf("Factorio 无头服提前退出: %w", srv.Err())
+			default:
+			}
+		}
+		if ctx.Err() != nil {
 			return nil, 0, fmt.Errorf("等待 RCON 就绪超时 (lastErr=%w): %w", lastErr, ctx.Err())
-		default:
 		}
 		client, err := dialRCONProbe(ctx, host, port, password, false)
 		if err == nil {

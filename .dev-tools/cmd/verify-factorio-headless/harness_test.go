@@ -10,6 +10,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -18,8 +19,9 @@ import (
 )
 
 func TestWriteServerSettingsContract(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "server-settings.json")
-	if err := writeServerSettings(path); err != nil {
+	tmp := t.TempDir()
+	path := filepath.Join(tmp, "server-settings.json")
+	if err := writeServerSettings(path, ""); err != nil {
 		t.Fatalf("writeServerSettings failed: %v", err)
 	}
 	raw, err := os.ReadFile(path)
@@ -27,8 +29,9 @@ func TestWriteServerSettingsContract(t *testing.T) {
 		t.Fatalf("read server settings: %v", err)
 	}
 	var cfg struct {
-		Name       string `json:"name"`
-		Visibility struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+		Visibility  struct {
 			Public bool `json:"public"`
 			LAN    bool `json:"lan"`
 		} `json:"visibility"`
@@ -40,8 +43,8 @@ func TestWriteServerSettingsContract(t *testing.T) {
 	if err := json.Unmarshal(raw, &cfg); err != nil {
 		t.Fatalf("unmarshal server settings: %v", err)
 	}
-	if cfg.Name != "eucli-factorio-agent-e2e" {
-		t.Fatalf("unexpected server name: %q", cfg.Name)
+	if cfg.Name != "eucli-factorio-agent-e2e" || cfg.Description == "" {
+		t.Fatalf("unexpected server name/description: name=%q desc=%q", cfg.Name, cfg.Description)
 	}
 	if cfg.Visibility.Public || cfg.Visibility.LAN {
 		t.Fatalf("visibility must disable public and lan: %+v", cfg.Visibility)
@@ -57,6 +60,60 @@ func TestWriteServerSettingsContract(t *testing.T) {
 	}
 	if cfg.AllowCommands != "admins-only" {
 		t.Fatalf("allow_commands must be admins-only, got %q", cfg.AllowCommands)
+	}
+
+	// Verify merging from Factorio data/server-settings.example.json preserves extra engine keys.
+	readDir := filepath.Join(tmp, "data")
+	if err := os.MkdirAll(readDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	example := `{"name":"default","description":"desc","future_factorio_21_key":true,"auto_pause":true}`
+	if err := os.WriteFile(filepath.Join(readDir, "server-settings.example.json"), []byte(example), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mergedPath := filepath.Join(tmp, "merged-settings.json")
+	if err := writeServerSettings(mergedPath, readDir); err != nil {
+		t.Fatalf("writeServerSettings merged failed: %v", err)
+	}
+	mergedRaw, err := os.ReadFile(mergedPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var merged map[string]any
+	if err := json.Unmarshal(mergedRaw, &merged); err != nil {
+		t.Fatal(err)
+	}
+	if merged["future_factorio_21_key"] != true {
+		t.Fatalf("expected extra key from server-settings.example.json to be preserved, got %+v", merged)
+	}
+	if merged["auto_pause"] != false {
+		t.Fatalf("expected auto_pause override to false, got %v", merged["auto_pause"])
+	}
+}
+
+func TestManagedProcessStopAfterExitDoesNotDeadlock(t *testing.T) {
+	cmd := exec.Command("go", "version")
+	proc, err := startManagedProcess(cmd)
+	if err != nil {
+		t.Fatalf("startManagedProcess: %v", err)
+	}
+	// First observer consumes exit completion via Done().
+	select {
+	case <-proc.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for short child process")
+	}
+	// Subsequent Stop() calls must return immediately without blocking.
+	done := make(chan struct{})
+	go func() {
+		_ = proc.Stop()
+		_ = proc.Stop()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("managedProcess.Stop deadlocked after process already exited")
 	}
 }
 

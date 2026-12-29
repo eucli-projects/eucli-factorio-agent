@@ -145,8 +145,7 @@ func (c *stdioMCPClient) ForceClose() {
 
 // httpMCPClient drives a real `efactorio-mcp --transport http` child process.
 type httpMCPClient struct {
-	cmd       *exec.Cmd
-	waitCh    chan error
+	proc      *managedProcess
 	stderr    *syncBuffer
 	baseURL   string
 	sessionID string
@@ -162,11 +161,10 @@ func startHTTPMCP(ctx context.Context, mcpBin string, args ...string) (*httpMCPC
 	}
 	errBuf := &syncBuffer{}
 	cmd.Stderr = errBuf
-	if err := cmd.Start(); err != nil {
+	proc, err := startManagedProcess(cmd)
+	if err != nil {
 		return nil, err
 	}
-	waitCh := make(chan error, 1)
-	go func() { waitCh <- cmd.Wait() }()
 
 	readyCh := make(chan string, 1)
 	go func() {
@@ -188,23 +186,22 @@ func startHTTPMCP(ctx context.Context, mcpBin string, args ...string) (*httpMCPC
 	select {
 	case addr := <-readyCh:
 		return &httpMCPClient{
-			cmd:     cmd,
-			waitCh:  waitCh,
+			proc:    proc,
 			stderr:  errBuf,
 			baseURL: "http://" + addr,
 			client:  &http.Client{Timeout: mcpHTTPReqTimeout},
 		}, nil
-	case err := <-waitCh:
-		return nil, fmt.Errorf("efactorio-mcp HTTP exited before ready: %w (stderr=%s)", err, trimTail(errBuf.String(), 600))
+	case <-proc.Done():
+		return nil, fmt.Errorf("efactorio-mcp HTTP exited before ready: %w (stderr=%s)", proc.Err(), trimTail(errBuf.String(), 600))
 	case <-readyCtx.Done():
-		_ = stopChildProcess(cmd, waitCh)
+		_ = proc.Stop()
 		return nil, fmt.Errorf("timeout waiting for EFACTORIO_MCP_READY: %w (stderr=%s)", readyCtx.Err(), trimTail(errBuf.String(), 600))
 	}
 }
 
 func (c *httpMCPClient) Close() {
-	if c != nil {
-		_ = stopChildProcess(c.cmd, c.waitCh)
+	if c != nil && c.proc != nil {
+		_ = c.proc.Stop()
 	}
 }
 

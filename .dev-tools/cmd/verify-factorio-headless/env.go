@@ -30,20 +30,6 @@ type modListEntry struct {
 	Enabled bool   `json:"enabled"`
 }
 
-type serverSettingsVisibility struct {
-	Public bool `json:"public"`
-	LAN    bool `json:"lan"`
-}
-
-type serverSettingsFile struct {
-	Name                    string                   `json:"name"`
-	Visibility              serverSettingsVisibility `json:"visibility"`
-	RequireUserVerification bool                     `json:"require_user_verification"`
-	AutoPause               bool                     `json:"auto_pause"`
-	AutosaveInterval        int                      `json:"autosave_interval"`
-	AllowCommands           string                   `json:"allow_commands"`
-}
-
 type isolatedEnv struct {
 	workDir      string
 	binPath      string
@@ -154,24 +140,68 @@ func writeModList(path string, enableSpaceAge bool) error {
 	return os.WriteFile(path, raw, 0o644)
 }
 
-func writeServerSettings(path string) error {
-	cfg := serverSettingsFile{
-		Name: "eucli-factorio-agent-e2e",
-		Visibility: serverSettingsVisibility{
-			Public: false,
-			LAN:    false,
-		},
-		RequireUserVerification: false,
-		AutoPause:               false,
-		AutosaveInterval:        0,
-		AllowCommands:           "admins-only",
+func writeServerSettings(path, readDataDir string) error {
+	cfg := defaultServerSettingsMap()
+	if readDataDir != "" {
+		examplePath := filepath.Join(readDataDir, "server-settings.example.json")
+		if rawExample, err := os.ReadFile(examplePath); err == nil {
+			var parsed map[string]any
+			if json.Unmarshal(rawExample, &parsed) == nil && len(parsed) > 0 {
+				cfg = parsed
+			}
+		}
 	}
+	cfg["name"] = "eucli-factorio-agent-e2e"
+	cfg["description"] = "Isolated Factorio 2.1 headless E2E verification server"
+	cfg["visibility"] = map[string]any{
+		"public": false,
+		"lan":    false,
+	}
+	cfg["require_user_verification"] = false
+	cfg["auto_pause"] = false
+	cfg["auto_pause_when_players_connect"] = false
+	cfg["autosave_interval"] = 0
+	cfg["allow_commands"] = "admins-only"
+
 	raw, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return err
 	}
 	raw = append(raw, '\n')
 	return os.WriteFile(path, raw, 0o644)
+}
+
+func defaultServerSettingsMap() map[string]any {
+	return map[string]any{
+		"name":                               "eucli-factorio-agent-e2e",
+		"description":                        "Isolated Factorio 2.1 headless E2E verification server",
+		"tags":                               []string{"e2e"},
+		"max_players":                        0,
+		"visibility":                         map[string]any{"public": false, "lan": false},
+		"username":                           "",
+		"password":                           "",
+		"token":                              "",
+		"game_password":                      "",
+		"require_user_verification":          false,
+		"max_upload_in_kilobytes_per_second": 0,
+		"max_upload_slots":                   5,
+		"minimum_latency_in_ticks":           0,
+		"max_heartbeats_per_second":          60,
+		"ignore_player_limit_for_returning_players": false,
+		"allow_commands":                  "admins-only",
+		"autosave_interval":               0,
+		"autosave_slots":                  1,
+		"afk_autokick_interval":           0,
+		"auto_pause":                      false,
+		"auto_pause_when_players_connect": false,
+		"only_admins_can_pause_the_game":  true,
+		"autosave_only_on_server":         true,
+		"non_blocking_saving":             false,
+		"minimum_segment_size":            25,
+		"minimum_segment_size_peer_count": 20,
+		"maximum_segment_size":            100,
+		"maximum_segment_size_peer_count": 10,
+	}
 }
 
 func findFreeTCPPort() (int, error) {

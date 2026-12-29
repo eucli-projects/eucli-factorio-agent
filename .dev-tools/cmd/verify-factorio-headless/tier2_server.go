@@ -47,7 +47,7 @@ func runTier2ServerE2E(absRoot, binPath string, budget time.Duration, stdout, st
 	}
 
 	settingsPath := filepath.Join(env.workDir, "server-settings.json")
-	if err := writeServerSettings(settingsPath); err != nil {
+	if err := writeServerSettings(settingsPath, env.readDataDir); err != nil {
 		return err
 	}
 
@@ -64,11 +64,11 @@ func runTier2ServerE2E(absRoot, binPath string, budget time.Duration, stdout, st
 		return err
 	}
 
-	srvCmd, srvLogs, srvWait, err := startHeadlessServer(ctx, env, settingsPath, savePath, udpPort, rconPort, rconPass)
+	srvProc, srvLogs, err := startHeadlessServer(ctx, env, settingsPath, savePath, udpPort, rconPort, rconPass)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = stopChildProcess(srvCmd, srvWait) }()
+	defer func() { _ = srvProc.Stop() }()
 
 	dumpLogsOnErr := func(runErr error) error {
 		if runErr != nil {
@@ -79,7 +79,7 @@ func runTier2ServerE2E(absRoot, binPath string, budget time.Duration, stdout, st
 
 	readyCtx, cancelReady := context.WithTimeout(ctx, tier2ReadyBudget)
 	defer cancelReady()
-	probe, startTick, err := waitForRCONReady(readyCtx, "127.0.0.1", rconPort, rconPass, tier2ReadyPollDelay, srvWait)
+	probe, startTick, err := waitForRCONReady(readyCtx, "127.0.0.1", rconPort, rconPass, tier2ReadyPollDelay, srvProc)
 	if err != nil {
 		return dumpLogsOnErr(err)
 	}
@@ -132,7 +132,7 @@ func startHeadlessServer(
 	settingsPath, savePath string,
 	udpPort, rconPort int,
 	rconPass string,
-) (*exec.Cmd, *syncBuffer, <-chan error, error) {
+) (*managedProcess, *syncBuffer, error) {
 	args := []string{
 		"--config", env.configPath,
 		"--mod-directory", env.modsDir,
@@ -146,12 +146,9 @@ func startHeadlessServer(
 	logs := &syncBuffer{}
 	cmd.Stdout = logs
 	cmd.Stderr = logs
-	if err := cmd.Start(); err != nil {
-		return nil, logs, nil, fmt.Errorf("启动 Factorio 无头服失败: %w", err)
+	proc, err := startManagedProcess(cmd)
+	if err != nil {
+		return nil, logs, fmt.Errorf("启动 Factorio 无头服失败: %w", err)
 	}
-	waitCh := make(chan error, 1)
-	go func() {
-		waitCh <- cmd.Wait()
-	}()
-	return cmd, logs, waitCh, nil
+	return proc, logs, nil
 }

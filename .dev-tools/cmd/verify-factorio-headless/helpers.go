@@ -48,11 +48,47 @@ func encodeSampleBlueprint() (string, error) {
 	return "0" + base64.StdEncoding.EncodeToString(buf.Bytes()), nil
 }
 
-func stopChildProcess(cmd *exec.Cmd, waitCh <-chan error) error {
-	if cmd == nil || cmd.Process == nil {
+type managedProcess struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error
+}
+
+func startManagedProcess(cmd *exec.Cmd) (*managedProcess, error) {
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	mp := &managedProcess{
+		cmd:  cmd,
+		done: make(chan struct{}),
+	}
+	go func() {
+		mp.err = cmd.Wait()
+		close(mp.done)
+	}()
+	return mp, nil
+}
+
+func (p *managedProcess) Done() <-chan struct{} {
+	return p.done
+}
+
+func (p *managedProcess) Err() error {
+	return p.err
+}
+
+// Stop terminates the child process gracefully and waits for exit; safe to call
+// repeatedly or after Done() has already fired.
+func (p *managedProcess) Stop() error {
+	if p == nil || p.cmd == nil || p.cmd.Process == nil {
 		return nil
 	}
-	_ = cmd.Process.Signal(os.Interrupt)
+	select {
+	case <-p.done:
+		return p.err
+	default:
+	}
+	_ = p.cmd.Process.Signal(os.Interrupt)
 	timer := time.NewTimer(processGraceWaitDelay)
 	defer func() {
 		if !timer.Stop() {
@@ -63,11 +99,12 @@ func stopChildProcess(cmd *exec.Cmd, waitCh <-chan error) error {
 		}
 	}()
 	select {
-	case err := <-waitCh:
-		return err
+	case <-p.done:
+		return p.err
 	case <-timer.C:
-		_ = cmd.Process.Kill()
-		return <-waitCh
+		_ = p.cmd.Process.Kill()
+		<-p.done
+		return p.err
 	}
 }
 
