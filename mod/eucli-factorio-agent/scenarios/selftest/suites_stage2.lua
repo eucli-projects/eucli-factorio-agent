@@ -431,7 +431,7 @@ function M.step_reflex_estop(st)
     st.rf_default_off and st.rf_enabled_ok and st.rf_fired and (not leaked),
     string.format("default_off=%s enabled=%s fired=%s silent_in_estop=%s",
       tostring(st.rf_default_off), tostring(st.rf_enabled_ok), tostring(st.rf_fired), tostring(not leaked)))
-  H.finish_report(st)
+  SV.start_markers_test(st)
 end
 
 return M

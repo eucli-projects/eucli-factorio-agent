@@ -5,6 +5,7 @@
 local H = require("helpers")
 local S = require("suites_sync")
 local S2 = require("suites_stage2")
+local SV = require("suites_visual")
 
 local function init_state()
   local surface = game.surfaces[1]
@@ -404,7 +405,8 @@ local PHASE_HANDLERS = {
   stage2_sync = S2.run_sync_and_start_queue,
   stage2_queue_monitor = S2.step_queue_monitor,
   stage2_reflex_trigger = S2.step_reflex_trigger,
-  stage2_reflex_estop = S2.step_reflex_estop
+  stage2_reflex_estop = S2.step_reflex_estop,
+  stage2_markers_monitor = SV.step_markers_monitor
 }
 
 script.on_event(defines.events.on_tick, function()

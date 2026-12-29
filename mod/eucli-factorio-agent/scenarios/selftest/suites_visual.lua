@@ -135,4 +135,165 @@ function M.run_visual_tests(st, surface, force)
   run_world_screenshot_test(st)
 end
 
+local function colors_differ(c1, c2)
+  if type(c1) ~= "table" or type(c2) ~= "table" then
+    return false
+  end
+  local diff = math.abs((c1.r or 0) - (c2.r or 0))
+    + math.abs((c1.g or 0) - (c2.g or 0))
+    + math.abs((c1.b or 0) - (c2.b or 0))
+  return diff > 0.05
+end
+
+local function find_marker_nameplate(char, expected_text)
+  local objs = rendering.get_all_objects("eucli-factorio-agent")
+  for i = 1, #objs do
+    local obj = objs[i]
+    if obj and obj.valid and obj.type == "text" and obj.text == expected_text then
+      if char == nil then
+        return obj
+      end
+      local ok_t, tgt = pcall(function() return obj.target end)
+      if ok_t and type(tgt) == "table" and tgt.entity and tgt.entity.valid
+        and tgt.entity.unit_number == char.unit_number then
+        return obj
+      end
+    end
+  end
+  return nil
+end
+
+local function find_chart_tag_by_text(force, surface, expected_text)
+  local tags = force.find_chart_tags(surface)
+  for i = 1, #tags do
+    local tag = tags[i]
+    if tag and tag.valid and tag.text == expected_text then
+      return tag
+    end
+  end
+  return nil
+end
+
+local function release_marker_actor(actor_id, epoch, rid)
+  if not epoch then
+    return nil
+  end
+  return H.rpc({
+    v = 1,
+    rid = rid,
+    actor_id = actor_id,
+    epoch = epoch,
+    action = "actor_release",
+    args = { destroy = true }
+  })
+end
+
+function M.start_markers_test(st)
+  local surface = game.surfaces[1]
+  local force = game.forces["player"]
+
+  local ca = H.rpc({
+    v = 1, rid = "st4-mark-claim-a", action = "actor_claim",
+    args = { actor_id = "mark_a", position = { x = -16, y = 4 } }
+  })
+  local cb = H.rpc({
+    v = 1, rid = "st4-mark-claim-b", action = "actor_claim",
+    args = { actor_id = "mark_b", position = { x = -16, y = 8 } }
+  })
+  local sa = H.rpc({ v = 1, rid = "st4-mark-stat-a", actor_id = "mark_a", action = "actor_status" })
+
+  st.mark_a_epoch = ca and ca.ok and ca.data.epoch or nil
+  st.mark_b_epoch = cb and cb.ok and cb.data.epoch or nil
+  st.mark_a_unit = ca and ca.ok and ca.data.unit_number or nil
+  st.mark_b_unit = cb and cb.ok and cb.data.unit_number or nil
+
+  local char_a = st.mark_a_unit and H.find_character_by_unit(surface, st.mark_a_unit) or nil
+  local char_b = st.mark_b_unit and H.find_character_by_unit(surface, st.mark_b_unit) or nil
+
+  st.mark_colors_ok = char_a ~= nil and char_b ~= nil and colors_differ(char_a.color, char_b.color)
+  st.mark_claim_ok = ca ~= nil and ca.ok and ca.data.markers ~= nil
+    and ca.data.markers.has_nameplate == true and ca.data.markers.has_chart_tag == true
+    and cb ~= nil and cb.ok and cb.data.markers ~= nil
+    and cb.data.markers.has_nameplate == true and cb.data.markers.has_chart_tag == true
+    and sa ~= nil and sa.ok and sa.data.markers ~= nil
+    and sa.data.markers.has_nameplate == true and sa.data.markers.has_chart_tag == true
+  st.mark_nameplates_ok = char_a ~= nil and char_b ~= nil
+    and find_marker_nameplate(char_a, "[AI] mark_a") ~= nil
+    and find_marker_nameplate(char_b, "[AI] mark_b") ~= nil
+  st.mark_tags_ok = find_chart_tag_by_text(force, surface, "[AI] mark_a") ~= nil
+    and find_chart_tag_by_text(force, surface, "[AI] mark_b") ~= nil
+
+  if not (char_a and st.mark_a_epoch) then
+    release_marker_actor("mark_a", st.mark_a_epoch, "st4-mark-fail-rel-a")
+    release_marker_actor("mark_b", st.mark_b_epoch, "st4-mark-fail-rel-b")
+    H.record(st, "actor_native_markers_and_cleanup", false, "failed to claim mark_a/mark_b")
+    H.finish_report(st)
+    return
+  end
+
+  st.mark_a_start = { x = char_a.position.x, y = char_a.position.y }
+  local mv = H.rpc({
+    v = 1,
+    rid = "st4-mark-move-a",
+    actor_id = "mark_a",
+    epoch = st.mark_a_epoch,
+    action = "actor_move",
+    args = { position = { x = char_a.position.x + 6, y = char_a.position.y }, radius = 1.0 }
+  })
+  st.mark_move_task_id = mv and mv.ok and mv.data.task_id or nil
+  st.mark_sync_wait_until = nil
+  st.mark_move_done = false
+  st.phase = "stage2_markers_monitor"
+  st.phase_start_tick = game.tick
+end
+
+function M.step_markers_monitor(st)
+  if st.mark_sync_wait_until == nil then
+    local ts = st.mark_move_task_id and H.rpc({
+      v = 1,
+      rid = "st4-mark-mstat-" .. tostring(game.tick),
+      action = "task_status",
+      args = { task_id = st.mark_move_task_id }
+    })
+    local status = ts and ts.ok and ts.data and ts.data.status or "failed"
+    if status == "completed" then
+      st.mark_move_done = true
+      st.mark_sync_wait_until = game.tick + 18
+      return
+    end
+    if status ~= "failed" and (game.tick - st.phase_start_tick) <= 300 then
+      return
+    end
+  elseif game.tick < st.mark_sync_wait_until then
+    return
+  end
+
+  local surface = game.surfaces[1]
+  local force = game.forces["player"]
+  local char_a = st.mark_a_unit and H.find_character_by_unit(surface, st.mark_a_unit) or nil
+  local moved_dist = (char_a and st.mark_a_start) and H.distance(st.mark_a_start, char_a.position) or 0
+  local tag_a = find_chart_tag_by_text(force, surface, "[AI] mark_a")
+  local tag_dist = (char_a and tag_a and tag_a.valid) and H.distance(tag_a.position, char_a.position) or 999
+  local tag_followed_ok = st.mark_move_done == true and moved_dist >= 3.0 and tag_dist < 2.0
+
+  local ra = release_marker_actor("mark_a", st.mark_a_epoch, "st4-mark-rel-a")
+  local rb = release_marker_actor("mark_b", st.mark_b_epoch, "st4-mark-rel-b")
+  local leaked_np = find_marker_nameplate(nil, "[AI] mark_a") ~= nil
+    or find_marker_nameplate(nil, "[AI] mark_b") ~= nil
+  local leaked_tag = find_chart_tag_by_text(force, surface, "[AI] mark_a") ~= nil
+    or find_chart_tag_by_text(force, surface, "[AI] mark_b") ~= nil
+  local cleanup_ok = ra ~= nil and ra.ok and ra.data.destroyed == true
+    and rb ~= nil and rb.ok and rb.data.destroyed == true
+    and (not leaked_np) and (not leaked_tag)
+
+  local passed = st.mark_colors_ok and st.mark_claim_ok and st.mark_nameplates_ok
+    and st.mark_tags_ok and tag_followed_ok and cleanup_ok
+  H.record(st, "actor_native_markers_and_cleanup", passed,
+    string.format("colors=%s claim=%s np=%s tags=%s moved=%.2f tag_dist=%.2f cleanup=%s(leak_np=%s,leak_tag=%s)",
+      tostring(st.mark_colors_ok), tostring(st.mark_claim_ok), tostring(st.mark_nameplates_ok),
+      tostring(st.mark_tags_ok), moved_dist, tag_dist, tostring(cleanup_ok),
+      tostring(leaked_np), tostring(leaked_tag)))
+  H.finish_report(st)
+end
+
 return M

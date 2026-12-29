@@ -8,10 +8,12 @@ local craft_tracker = require("lib.craft_tracker")
 local space_travel = require("lib.space_travel")
 local body = require("lib.agents_body")
 local reflex = require("lib.reflex")
+local actor_markers = require("lib.actor_markers")
 
 local M = {}
 
 local SIGHT_PERIOD_TICKS = 60
+local MARKER_SYNC_PERIOD_TICKS = 15
 local RESPAWN_TICKS = 600
 
 -- Re-export body helpers so callers have a clean single module boundary.
@@ -112,6 +114,7 @@ function M.handle_claim(rid, req)
     end
   end
   reflex.configure(rec, args)
+  actor_markers.attach_actor(rec, args.color)
 
   events.push_actor(actor_id, "actor_claimed", { epoch = rec.epoch, created = created })
   return proto.make_ok(rid, {
@@ -123,7 +126,8 @@ function M.handle_claim(rid, req)
     force = rec.force,
     surface = rec.surface,
     position = body.is_alive(rec) and util.round_pos(rec.character.position, 2) or util.round_pos(rec.position, 2),
-    reflex = reflex.status(rec)
+    reflex = reflex.status(rec),
+    markers = actor_markers.status(rec)
   })
 end
 
@@ -142,6 +146,7 @@ function M.handle_release(rid, req, cancel_task_fn)
   rec.epoch = rec.epoch + 1
   local destroyed = false
   if args.destroy == true then
+    actor_markers.clear_actor(rec)
     if body.is_alive(rec) then
       rec.character.destroy()
     end
@@ -245,6 +250,7 @@ function M.handle_status(rid, req)
     last_heartbeat_tick = rec.last_heartbeat_tick,
     heartbeat_timeout_ticks = rec.heartbeat_timeout_ticks or 0,
     reflex = reflex.status(rec),
+    markers = actor_markers.status(rec),
     travel = space_travel.status(rec),
     active_task = rec.active_task and {
       task_id = rec.active_task.task_id,
@@ -297,6 +303,9 @@ function M.tick_actor(rec, tick, cancel_task_fn)
     if (tick + (rec.slot or 0)) % SIGHT_PERIOD_TICKS == 0 then
       body.chart_sight(c)
     end
+    if (tick + (rec.slot or 0)) % MARKER_SYNC_PERIOD_TICKS == 0 then
+      actor_markers.sync_actor(rec, tick)
+    end
     craft_tracker.tick_actor(rec.actor_id, rec, tick)
 
     local timeout = rec.heartbeat_timeout_ticks or 0
@@ -310,6 +319,7 @@ function M.tick_actor(rec, tick, cancel_task_fn)
       events.push_actor(rec.actor_id, "heartbeat_timeout", { timeout_ticks = timeout })
     end
   elseif not rec.dead_until_tick then
+    actor_markers.clear_actor(rec)
     rec.character = nil
     rec.dead_until_tick = tick + RESPAWN_TICKS
     rec.deaths = (rec.deaths or 0) + 1
@@ -322,6 +332,7 @@ function M.tick_actor(rec, tick, cancel_task_fn)
   elseif tick >= rec.dead_until_tick then
     local char = body.spawn_body(rec, nil)
     if char then
+      actor_markers.attach_actor(rec)
       events.push_actor(rec.actor_id, "actor_respawned", {
         surface = rec.surface,
         position = util.round_pos(char.position, 2)

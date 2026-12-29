@@ -3,6 +3,7 @@
   "version": "0.1.0",
   "title": "Eucli Factorio Agent",
   "author": "eucli-projects",
+  "homepage": "https://github.com/eucli-projects/eucli-factorio-agent",
   "description": "Passive multi-character zero-cheat execution and perception mod for Factorio 2.1 + Space Age.",
   "factorio_version": "2.1",
   "dependencies": [
