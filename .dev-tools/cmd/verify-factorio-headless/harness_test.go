@@ -355,7 +355,8 @@ func handleMockExec(conn net.Conn, pkt mockRCONPacket, multiPacket bool, mu *syn
 		attempt := *scAttempts
 		mu.Unlock()
 		if attempt == 1 {
-			_ = writeMockRCONPacket(conn, pkt.id, rconTypeResponse, "Using Lua console commands will disable achievements, please repeat the command to proceed.\n")
+			// Match real Factorio 2.1 headless RCON: first /sc emits warning to server stdout and empty RCON body.
+			_ = writeMockRCONPacket(conn, pkt.id, rconTypeResponse, "")
 			return
 		}
 		_ = writeMockRCONPacket(conn, pkt.id, rconTypeResponse, `{"tick":777}`+"\n")

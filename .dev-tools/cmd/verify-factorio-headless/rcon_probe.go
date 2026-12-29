@@ -193,16 +193,19 @@ func (c *rconProbeClient) ExecLuaJSON(ctx context.Context, luaBody string, dst a
 	if err != nil {
 		return err
 	}
-	lower := strings.ToLower(out)
-	if strings.Contains(lower, "disable achievements") || strings.Contains(lower, "repeat the command") {
+	trimmed := strings.TrimSpace(out)
+	lower := strings.ToLower(trimmed)
+	// Factorio prints the first-time "/sc disables achievements" warning to server stdout
+	// (leaving the RCON packet body empty) or in-band depending on server mode; repeat once.
+	if trimmed == "" || strings.Contains(lower, "disable achievements") || strings.Contains(lower, "repeat the command") {
 		out, err = c.Exec(ctx, cmd)
 		if err != nil {
 			return err
 		}
+		trimmed = strings.TrimSpace(out)
 	}
-	trimmed := strings.TrimSpace(out)
 	if trimmed == "" {
-		return fmt.Errorf("/sc returned empty response")
+		return fmt.Errorf("/sc returned empty response after retry")
 	}
 	if err := json.Unmarshal([]byte(trimmed), dst); err != nil {
 		return fmt.Errorf("parse /sc JSON (%q): %w", trimTail(trimmed, 400), err)
