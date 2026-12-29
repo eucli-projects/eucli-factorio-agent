@@ -59,9 +59,11 @@ type SceneSlot struct {
 
 // SceneActor describes a living charted AI engineer character inside the scene.
 type SceneActor struct {
-	ActorID    string `json:"actor_id"`
-	Position   Point  `json:"position"`
-	UnitNumber uint64 `json:"unit_number,omitempty"`
+	ActorID     string `json:"actor_id"`
+	DisplayName string `json:"display_name,omitempty"`
+	Label       string `json:"label,omitempty"`
+	Position    Point  `json:"position"`
+	UnitNumber  uint64 `json:"unit_number,omitempty"`
 }
 
 // LuaSlice unmarshals either a JSON array [...] or an empty Lua table `{}` produced by

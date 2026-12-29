@@ -4,9 +4,11 @@
 
 local util = require("lib.util")
 local proto = require("lib.protocol")
+local events = require("lib.events")
 local guards = require("lib.guards")
 local agents = require("lib.agents")
 local reflex = require("lib.reflex")
+local actor_markers = require("lib.actor_markers")
 
 local M = {}
 
@@ -163,6 +165,30 @@ end
 function M.handle_configure(rid, rec, args, allow_remote)
   local op = type(args.op) == "string" and args.op or ""
   local force = game.forces[rec.force or "player"]
+  if op == "set_profile" then
+    local ok_prof, err_code, err_msg = actor_markers.apply_profile(rec, args, true)
+    if not ok_prof then
+      return proto.make_err(rid, err_code or "INVALID_ARGUMENT", err_msg, "not_happened", false)
+    end
+    actor_markers.sync_actor(rec, game.tick)
+    local mstat = actor_markers.status(rec)
+    events.push_actor(rec.actor_id, "actor_profile_updated", {
+      actor_id = rec.actor_id,
+      display_name = mstat.display_name,
+      label = mstat.label,
+      show_ai_tag = mstat.show_ai_tag,
+      color = mstat.color
+    })
+    return proto.make_ok(rid, {
+      op = op,
+      actor_id = rec.actor_id,
+      display_name = mstat.display_name,
+      label = mstat.label,
+      show_ai_tag = mstat.show_ai_tag,
+      color = mstat.color,
+      markers = mstat
+    })
+  end
   if op == "set_reflex" then
     return proto.make_ok(rid, { op = op, actor_id = rec.actor_id, reflex = reflex.configure(rec, args) })
   end

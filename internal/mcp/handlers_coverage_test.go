@@ -680,3 +680,160 @@ func TestParityFieldPassthroughAndSchemas(t *testing.T) {
 		})
 	}
 }
+
+func TestActorDisplayProfileMCPSchemaAndPassthrough(t *testing.T) {
+	tr := &stubTransport{
+		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"action": req.Action, "actor_id": req.ActorID, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 900, Data: raw}, nil
+		},
+	}
+
+	srv := newTestServer(t, tr, ServerConfig{BoundActor: "eng-4"})
+	srv.svc.SetLease("eng-4", 11)
+
+	// 1. Verify 20 golden tools count preserved and schemas expose display profile fields + set_profile op.
+	listResp := srv.HandleRequest(context.Background(), JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"profile-schema"`),
+		Method:  "tools/list",
+	})
+	listRaw, _ := json.Marshal(listResp.Result)
+	var listRes ToolsListResult
+	if err := json.Unmarshal(listRaw, &listRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(listRes.Tools) != 20 {
+		t.Fatalf("expected 20 golden MCP tools, got %d", len(listRes.Tools))
+	}
+
+	schemaProps := make(map[string]map[string]any, len(listRes.Tools))
+	for _, td := range listRes.Tools {
+		props, _ := td.InputSchema["properties"].(map[string]any)
+		schemaProps[td.Name] = props
+	}
+	for _, k := range []string{"display_name", "clear_display_name", "color", "show_ai_tag"} {
+		if _, ok := schemaProps["actor_configure"][k]; !ok {
+			t.Fatalf("actor_configure schema missing %q", k)
+		}
+	}
+	for _, k := range []string{"display_name", "color", "show_ai_tag"} {
+		if _, ok := schemaProps["actor_claim"][k]; !ok {
+			t.Fatalf("actor_claim schema missing %q", k)
+		}
+	}
+	opProp, _ := schemaProps["actor_configure"]["op"].(map[string]any)
+	opEnum, _ := opProp["enum"].([]any)
+	hasSetProfile := false
+	for _, v := range opEnum {
+		if s, ok := v.(string); ok && s == "set_profile" {
+			hasSetProfile = true
+			break
+		}
+	}
+	if !hasSetProfile {
+		t.Fatalf("actor_configure.op enum missing 'set_profile': %+v", opEnum)
+	}
+	opDesc, _ := opProp["description"].(string)
+	if !strings.Contains(opDesc, "set_profile") || !strings.Contains(opDesc, "actor_id") {
+		t.Fatalf("actor_configure.op description should mention set_profile and immutable actor_id, got %q", opDesc)
+	}
+
+	// 2. Verify runtime passthrough for actor_configure(set_profile) and actor_claim.
+	cases := []struct {
+		name    string
+		tool    string
+		args    map[string]any
+		wantAct string
+		check   func(t *testing.T, got map[string]any)
+	}{
+		{
+			name:    "actor_configure set_profile full profile",
+			tool:    "actor_configure",
+			wantAct: protocol.ActionActorConfigure,
+			args: map[string]any{
+				"op":           "set_profile",
+				"display_name": "铁匠晶晶",
+				"color":        "coral",
+				"show_ai_tag":  false,
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["op"] != "set_profile" || got["display_name"] != "铁匠晶晶" || got["color"] != "coral" || got["show_ai_tag"] != false {
+					t.Fatalf("unexpected set_profile forwarded args: %+v", got)
+				}
+			},
+		},
+		{
+			name:    "actor_configure set_profile clear_display_name and RGB color",
+			tool:    "actor_configure",
+			wantAct: protocol.ActionActorConfigure,
+			args: map[string]any{
+				"op":                 "set_profile",
+				"clear_display_name": true,
+				"color":              map[string]any{"r": 0.2, "g": 0.9, "b": 0.45, "a": 1.0},
+				"show_ai_tag":        true,
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["op"] != "set_profile" || got["clear_display_name"] != true || got["show_ai_tag"] != true {
+					t.Fatalf("unexpected clear set_profile args: %+v", got)
+				}
+				col, _ := got["color"].(map[string]any)
+				if col["r"] != float64(0.2) || col["g"] != float64(0.9) || col["b"] != float64(0.45) {
+					t.Fatalf("unexpected forwarded RGB color: %+v", got["color"])
+				}
+			},
+		},
+		{
+			name:    "actor_configure set_profile empty display_name string preserved",
+			tool:    "actor_configure",
+			wantAct: protocol.ActionActorConfigure,
+			args: map[string]any{
+				"op":           "set_profile",
+				"display_name": "",
+			},
+			check: func(t *testing.T, got map[string]any) {
+				v, ok := got["display_name"]
+				if !ok || v != "" {
+					t.Fatalf("expected empty display_name preserved, got %+v", got)
+				}
+			},
+		},
+		{
+			name:    "actor_claim forwards display_name color show_ai_tag",
+			tool:    "actor_claim",
+			wantAct: protocol.ActionActorClaim,
+			args: map[string]any{
+				"actor_id":     "eng-4",
+				"display_name": "采矿小龙",
+				"color":        "emerald",
+				"show_ai_tag":  false,
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["display_name"] != "采矿小龙" || got["color"] != "emerald" || got["show_ai_tag"] != false {
+					t.Fatalf("unexpected actor_claim display args: %+v", got)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := tr.callsCount()
+			resp := callToolDirect(t, srv, tc.tool, tc.args)
+			res := decodeToolCallResult(t, resp)
+			if res.IsError {
+				t.Fatalf("unexpected error: %+v", res)
+			}
+			if tr.callsCount() != before+1 {
+				t.Fatalf("expected 1 transport call, got %d", tr.callsCount()-before)
+			}
+			tr.mu.Lock()
+			last := tr.callReqs[len(tr.callReqs)-1]
+			tr.mu.Unlock()
+			if last.Action != tc.wantAct {
+				t.Fatalf("last action=%q want=%q", last.Action, tc.wantAct)
+			}
+			tc.check(t, last.Args)
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"eucli-factorio-agent/internal/exitcode"
+	"eucli-factorio-agent/internal/ioinput"
 	"eucli-factorio-agent/internal/protocol"
 )
 
@@ -28,6 +29,8 @@ func (a *appContext) cmdActor(args []string) error {
 		return a.cmdActorRelease(rest)
 	case "status":
 		return a.cmdActorStatus(rest)
+	case "profile":
+		return a.cmdActorProfile(rest)
 	case "move":
 		return a.cmdActorMove(rest)
 	case "mine":
@@ -92,6 +95,7 @@ type actorClaimState struct {
 	force         string
 	surface       string
 	pos           posFlags
+	profile       actorProfileFlags
 	hbTicks       int
 	hbTicksSet    bool
 	reflexEnabled bool
@@ -148,6 +152,9 @@ func (a *appContext) cmdActorClaim(rest []string) error {
 	if st.reflexSet {
 		reqArgs["reflex_enabled"] = st.reflexEnabled
 	}
+	if err := st.profile.applyTo(reqArgs, ioinput.NewSession(a.stdin)); err != nil {
+		return err
+	}
 
 	svc, err := a.openService()
 	if err != nil {
@@ -165,6 +172,9 @@ func (a *appContext) cmdActorClaim(rest []string) error {
 func (a *appContext) applyActorClaimFlag(rest []string, idx *int, arg string, st *actorClaimState) (bool, error) {
 	name, inline, hasInline := splitFlag(arg)
 	if ok, err := st.pos.consume(rest, idx, name, inline, hasInline); ok || err != nil {
+		return false, err
+	}
+	if ok, err := st.profile.consume(rest, idx, name, inline, hasInline, false); ok || err != nil {
 		return false, err
 	}
 	switch name {

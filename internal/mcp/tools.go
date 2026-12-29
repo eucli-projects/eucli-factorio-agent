@@ -22,6 +22,9 @@ func buildToolDefinitions() []ToolDefinition {
 				"position":                posProp("期望出生坐标 {x, y}"),
 				"heartbeat_timeout_ticks": intProp("失联自动停机看门狗 tick 数（如 600 = 10 秒）"),
 				"reflex_enabled":          boolProp("是否开启角色自主反射保护（如躲火车/脱战反应）"),
+				"display_name":            strProp("可选自定义展示名（UTF-8 最多 48 字节；仅改铭牌/地图标签/聊天展示，绝不改动底层 actor_id）"),
+				"color":                   anyProp("可选角色配色：预设色名（cyan|emerald|amber|magenta|sky|coral|lime|violet）或 {r,g,b[,a]}"),
+				"show_ai_tag":             boolProp("是否在铭牌、地图标签与聊天前缀显示 [AI] 标识（默认 true）"),
 				"release":                 boolProp("为 true 时释放角色租约（actor_release）"),
 				"destroy":                 boolProp("配合 release=true 时同步销毁角色实体"),
 			},
@@ -206,11 +209,11 @@ func buildToolDefinitions() []ToolDefinition {
 		),
 		toolDef(
 			"actor_configure",
-			"实体配置与高级物理动作统一入口：配配方/旋转/过滤/电路连线/标拆/研究队列/虚影施工/维修/载具/跨星/急停与复位。",
+			"实体配置、角色展示档案与高级物理动作统一入口：配配方/旋转/过滤/电路连线/标拆/研究队列/反射保护/展示名与配色（不改 actor_id）/虚影施工/维修/载具/跨星/急停与复位。",
 			map[string]any{
-				"op": enumProp("操作类型（research_queue 与 set_reflex 全图可用，无需靠近实验室或目标实体）", []string{
+				"op": enumProp("操作类型（research_queue、set_reflex 与 set_profile 全图可用，无需靠近实验室或目标实体；set_profile 仅修改展示名/配色/[AI]前缀，绝不改动底层 actor_id）", []string{
 					"set_recipe", "rotate", "set_filter", "wire_connect", "wire_disconnect",
-					"deconstruct", "research_queue", "set_reflex", "construct", "repair",
+					"deconstruct", "research_queue", "set_reflex", "set_profile", "construct", "repair",
 					"vehicle_enter", "vehicle_exit", "vehicle_drive",
 					"space_travel", "emergency_stop", "emergency_reset",
 				}),
@@ -231,6 +234,10 @@ func buildToolDefinitions() []ToolDefinition {
 				"technology":             strProp("research_queue 科技名（全图可用，无需靠近实验室）"),
 				"cancel":                 boolProp("research_queue 是否取消当前研究（全图可用）"),
 				"reflex_enabled":         boolProp("set_reflex 开关角色自主反射保护（全图可用）"),
+				"display_name":           strProp("set_profile 自定义展示名（UTF-8 最多 48 字节；传空串 \"\" 清空恢复 actor_id；仅改展示，绝不改动底层 actor_id）"),
+				"clear_display_name":     boolProp("set_profile 为 true 时清空自定义展示名并恢复回退 actor_id"),
+				"color":                  anyProp("set_profile 角色配色：预设色名（cyan|emerald|amber|magenta|sky|coral|lime|violet）或 {r,g,b[,a]}"),
+				"show_ai_tag":            boolProp("set_profile 是否在铭牌、地图标签与聊天前缀显示 [AI] 标识（默认 true）"),
 				"radius":                 numProp("construct 虚影施工半径"),
 				"acceleration":           strProp("vehicle_drive 加速状态"),
 				"steering":               strProp("vehicle_drive 转向状态"),

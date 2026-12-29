@@ -22,14 +22,18 @@
 
 ## 四、常用动作与 JSON 载荷速查
 
-- **`actor configure`（8 个模组 `op`，经 `--args-json` / `--args-file` 传入）**：
+- **`actor profile`（角色展示档案原位更新，不改动底层 `actor_id`）**：
+  - `efactorio actor profile [--display-name <TEXT> | --display-name-file <PATH|->] [--clear-display-name] [--color <NAME|R,G,B>] [--show-ai-tag=true|false] [--args-json <JSON> | --args-file <PATH|->]`；
+  - 底层经 `actor_configure` 的 `set_profile` 在全图任意状态（存活/死亡/太空平台）原位生效，立即联动刷新角色衣服配色、头顶铭牌、地图标签、聊天发言前缀与视觉场景条目；推荐在 Windows Shell 传中文名时使用 `--display-name-file <PATH|->` 彻底避开转义；`actor claim` 同样支持 `--display-name` / `--display-name-file` / `--color` / `--show-ai-tag`。
+- **`actor configure`（9 个模组 `op`，经 `--args-json` / `--args-file` 传入）**：
   - `research_queue`（**全图可用，无需靠近实验室**）：`{"op":"research_queue","technology":"automation"}` 或取消当前研究 `{"op":"research_queue","cancel":true}`；
   - `set_recipe`：`{"op":"set_recipe","unit_number":12,"recipe":"iron-gear-wheel","quality":"normal"}`（亦可用 `position` 定位）；
   - `rotate`：`{"op":"rotate","unit_number":12,"reverse":true}`；
   - `set_filter`：`{"op":"set_filter","unit_number":12,"index":1,"filter":"iron-plate"}`；
   - `wire_connect` / `wire_disconnect`：`{"op":"wire_connect","unit_number":12,"target_unit_number":18,"wire":"circuit_red"}`（线型 `circuit_red` / `circuit_green`，对端亦支持 `target_position` + `target_name`）；
   - `deconstruct`：`{"op":"deconstruct","unit_number":12,"allow_foreign_building":false}`；
-  - `set_reflex`（**全图可用**）：`{"op":"set_reflex","reflex_enabled":true}`（开关角色物理反射保护）。
+  - `set_reflex`（**全图可用**）：`{"op":"set_reflex","reflex_enabled":true}`（开关角色物理反射保护）；
+  - `set_profile`（**全图可用，绝不改动底层 `actor_id`**）：`{"op":"set_profile","display_name":"铁匠晶晶","color":"coral","show_ai_tag":false}`（支持 `display_name=""` 或 `clear_display_name:true` 恢复默认 `actor_id`，`color` 支持 `cyan|emerald|amber|magenta|sky|coral|lime|violet` 或 `{r,g,b[,a]}`）。
 - **`actor vehicle`（载具上车/下车/驾驶）**：
   - `efactorio actor vehicle --op enter --unit-number 42`（或 `--x <X> --y <Y> [--name car]`）；
   - `efactorio actor vehicle --op exit`；

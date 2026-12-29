@@ -261,3 +261,86 @@ func TestVisualSceneUnmarshalEmptyLuaTables(t *testing.T) {
 			len(scene.Tiles), len(scene.Entities), len(scene.ReservedSlots), len(scene.Actors))
 	}
 }
+
+func TestRenderActorDisplayNameASCIIAndChineseFallback(t *testing.T) {
+	// Verify JSON unmarshaling of optional display_name and label fields on SceneActor.
+	raw := `{
+		"surface": "nauvis",
+		"force": "player",
+		"as_of_tick": 99,
+		"center": {"x": 5, "y": 5},
+		"origin": {"x": 0, "y": 0},
+		"width": 10,
+		"height": 10,
+		"charted_tiles": 100,
+		"fog_tiles": 0,
+		"tiles": [
+			"..........", "..........", "..........", "..........", "..........",
+			"..........", "..........", "..........", "..........", ".........."
+		],
+		"entities": {},
+		"reserved_slots": {},
+		"actors": [
+			{"actor_id": "a1", "display_name": "Smith-01", "label": "[AI] Smith-01", "position": {"x": 5, "y": 5}, "unit_number": 7}
+		]
+	}`
+	var decoded render.VisualScene
+	if err := json.Unmarshal([]byte(raw), &decoded); err != nil {
+		t.Fatalf("unmarshal VisualScene with actor display_name failed: %v", err)
+	}
+	if len(decoded.Actors) != 1 || decoded.Actors[0].DisplayName != "Smith-01" || decoded.Actors[0].Label != "[AI] Smith-01" {
+		t.Fatalf("unexpected decoded actor profile fields: %+v", decoded.Actors)
+	}
+
+	makeScene := func(actor render.SceneActor) render.VisualScene {
+		return render.VisualScene{
+			Surface: "nauvis",
+			Force:   "player",
+			Origin:  render.TileCoord{X: 0, Y: 0},
+			Width:   10,
+			Height:  10,
+			Tiles: render.LuaSlice[string]{
+				"..........", "..........", "..........", "..........", "..........",
+				"..........", "..........", "..........", "..........", "..........",
+			},
+			Actors: render.LuaSlice[render.SceneActor]{actor},
+		}
+	}
+
+	pos := render.Point{X: 5, Y: 5}
+	rawFallbackID, _, _, err := render.RenderSchematicPNG(makeScene(render.SceneActor{
+		ActorID: "a1", Position: pos, UnitNumber: 7,
+	}), render.Options{TilePixels: 24})
+	if err != nil {
+		t.Fatalf("render baseline actor_id failed: %v", err)
+	}
+	rawASCIIExpected, _, _, err := render.RenderSchematicPNG(makeScene(render.SceneActor{
+		ActorID: "Smith-01", Position: pos, UnitNumber: 7,
+	}), render.Options{TilePixels: 24})
+	if err != nil {
+		t.Fatalf("render expected ASCII label failed: %v", err)
+	}
+	rawASCIIDisplay, _, _, err := render.RenderSchematicPNG(makeScene(render.SceneActor{
+		ActorID: "a1", DisplayName: "Smith-01", Label: "[AI] Smith-01", Position: pos, UnitNumber: 7,
+	}), render.Options{TilePixels: 24})
+	if err != nil {
+		t.Fatalf("render ASCII display_name failed: %v", err)
+	}
+	if !bytes.Equal(rawASCIIDisplay, rawASCIIExpected) {
+		t.Fatal("printable ASCII DisplayName must be rendered instead of ActorID")
+	}
+	if bytes.Equal(rawASCIIDisplay, rawFallbackID) {
+		t.Fatal("ASCII DisplayName 'Smith-01' should render visibly differently from ActorID 'a1'")
+	}
+
+	// Non-ASCII (Chinese) DisplayName must safely fall back to ActorID so 5x7 ASCII font never draws garbled '?' glyphs.
+	rawChineseDisplay, _, _, err := render.RenderSchematicPNG(makeScene(render.SceneActor{
+		ActorID: "a1", DisplayName: "铁匠晶晶", Label: "[AI] 铁匠晶晶", Position: pos, UnitNumber: 7,
+	}), render.Options{TilePixels: 24})
+	if err != nil {
+		t.Fatalf("render Chinese display_name failed: %v", err)
+	}
+	if !bytes.Equal(rawChineseDisplay, rawFallbackID) {
+		t.Fatal("non-ASCII DisplayName must fall back cleanly to ActorID in 5x7 ASCII bitmap font")
+	}
+}

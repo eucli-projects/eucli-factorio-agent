@@ -18,6 +18,7 @@
 - **成功回执**：`{ "v": 1, "rid": "<rid>", "ok": true, "tick": 12345, "data": {} }`
 - **失败回执**：`{ "v": 1, "rid": "<rid>", "ok": false, "tick": 12345, "error": { "code": "...", "message": "...", "effect": "not_happened|unknown|partial", "retriable": false, "details": {}, "hint": "..." } }`
 - **幂等与租约围栏**：写操作由外侧 WAL 预写账本与模组侧 `rid` 缓存双保险去重（同 `rid` 异载荷立即快败报 `IDEMPOTENCY_CLASH`）；多角色并发受 `actor_id + epoch` 租约围栏约束，杜绝跨代理越权操控。
+- **身份与展示解耦**：`actor_id` 作为永久不可变身份锚点，始终锚定存储表、租约纪元、建房归属、事件环与外侧 WAL；可选展示字段 `display_name`（UTF-8 最多 48 字节且中和富文本括号 `[`/`]`）、`color` 与 `show_ai_tag`（默认 `true`）可通过 `actor_claim` 或全图可用的 `actor_configure(op="set_profile")` 原位修改并同步刷新衣服配色、头顶铭牌、地图标签、聊天前缀与视觉场景，旧存档缺省字段自动无损回退为 `[AI] <actor_id>`。
 
 ## 三、核心能力与绝对零作弊红线
 

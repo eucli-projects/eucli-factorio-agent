@@ -276,7 +276,7 @@ func drawActors(img *image.RGBA, scene VisualScene, lay renderLayout) {
 		drawLine(img, ax, ay-rOuter-2, ax, ay-rOuter+1, colActorOuter)
 		drawLine(img, ax, ay+rOuter-1, ax, ay+rOuter+2, colActorOuter)
 
-		label := strings.TrimSpace(actor.ActorID)
+		label := resolveActorRenderLabel(actor)
 		if label == "" {
 			continue
 		}
@@ -289,6 +289,22 @@ func drawActors(img *image.RGBA, scene VisualScene, lay renderLayout) {
 		fillRect(img, lx-2, ly-1, tw+4, glyphHeight+2, colActorPill)
 		drawText(img, lx, ly, label, 1, colActorInner)
 	}
+}
+
+func resolveActorRenderLabel(actor SceneActor) string {
+	if dn := strings.TrimSpace(actor.DisplayName); dn != "" && isPrintableASCII(dn) {
+		return dn
+	}
+	return strings.TrimSpace(actor.ActorID)
+}
+
+func isPrintableASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] < 0x20 || s[i] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func drawCoordinateRulers(img *image.RGBA, scene VisualScene, lay renderLayout) {
