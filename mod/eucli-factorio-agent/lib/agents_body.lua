@@ -21,7 +21,20 @@ function M.chart_sight(char)
     return
   end
   local p = char.position
-  char.force.chart(char.surface, {
+  local surface = char.surface
+  local corners = {
+    { math.floor((p.x - SIGHT_RADIUS) / 32), math.floor((p.y - SIGHT_RADIUS) / 32) },
+    { math.floor((p.x + SIGHT_RADIUS) / 32), math.floor((p.y - SIGHT_RADIUS) / 32) },
+    { math.floor((p.x - SIGHT_RADIUS) / 32), math.floor((p.y + SIGHT_RADIUS) / 32) },
+    { math.floor((p.x + SIGHT_RADIUS) / 32), math.floor((p.y + SIGHT_RADIUS) / 32) }
+  }
+  for i = 1, #corners do
+    if not surface.is_chunk_generated(corners[i]) then
+      surface.request_to_generate_chunks(p, 2)
+      break
+    end
+  end
+  char.force.chart(surface, {
     { p.x - SIGHT_RADIUS, p.y - SIGHT_RADIUS },
     { p.x + SIGHT_RADIUS, p.y + SIGHT_RADIUS }
   })
@@ -70,16 +83,16 @@ function M.spawn_body(rec, explicit_pos)
     return nil, "invalid force or surface"
   end
   local target_pos = util.pos_table(explicit_pos)
+  local anchor = target_pos or force.get_spawn_position(surface)
+  pcall(function()
+    surface.request_to_generate_chunks(anchor, 2)
+    surface.force_generate_chunk_requests()
+  end)
   local spawn_pos
   if target_pos then
-    pcall(function()
-      surface.request_to_generate_chunks(target_pos, 1)
-      surface.force_generate_chunk_requests()
-    end)
     spawn_pos = surface.find_non_colliding_position("character", target_pos, 32, 0.5) or target_pos
   else
-    local origin = force.get_spawn_position(surface)
-    spawn_pos = find_safe_spawn_position(surface, origin, rec.slot, rec.actor_id)
+    spawn_pos = find_safe_spawn_position(surface, anchor, rec.slot, rec.actor_id)
   end
 
   local char = surface.create_entity({
