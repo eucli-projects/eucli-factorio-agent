@@ -23,15 +23,6 @@ type versionManifest struct {
 	Version string `json:"version"`
 }
 
-var forbiddenAssetExts = map[string]bool{
-	".png":   true,
-	".jpg":   true,
-	".jpeg":  true,
-	".ogg":   true,
-	".wav":   true,
-	".basis": true,
-}
-
 type cheatPattern struct {
 	token   string
 	ruleID  string
@@ -130,19 +121,11 @@ func checkModTree(absRoot, modDir string) []toolutil.Finding {
 			return relErr
 		}
 		relSlash := filepath.ToSlash(rel)
-		lowerName := strings.ToLower(d.Name())
-		ext := strings.ToLower(filepath.Ext(d.Name()))
-
-		if forbiddenAssetExts[ext] || lowerName == "freeplay.lua" {
-			findings = append(findings, toolutil.Finding{
-				RuleID:  "MOD-ASSET-01",
-				File:    relSlash,
-				Message: "禁止在模组仓库中存放游戏贴图/音频或官方脚本资产: " + d.Name(),
-				FixHint: "移除版权资产文件，保持纯脚本零资产交付",
-			})
+		if assetFinding, rejected := checkModAssetFile(path, relSlash, d.Name()); rejected {
+			findings = append(findings, assetFinding)
 			return nil
 		}
-		if ext != ".lua" {
+		if strings.ToLower(filepath.Ext(d.Name())) != ".lua" {
 			return nil
 		}
 		findings = append(findings, inspectModLuaFile(path, relSlash)...)

@@ -8,6 +8,7 @@ local util = require("lib.util")
 local proto = require("lib.protocol")
 local events = require("lib.events")
 local craft_tracker = require("lib.craft_tracker")
+local actor_markers = require("lib.actor_markers")
 
 local M = {}
 
@@ -17,29 +18,17 @@ local MAX_TRAVEL_TICKS = 18000
 local LAUNCH_PUSH_TICKS = 300
 local FALLBACK_ASCENT_TICKS = 2400
 
-local KIT_INVENTORIES = {
-  "character_armor",
-  "character_guns",
-  "character_ammo"
-}
+local KIT_INVENTORIES = { "character_armor", "character_guns", "character_ammo" }
 
 local function find_platform_for_force(force, platform_index, platform_name)
-  if not (force and force.valid) then
-    return nil
-  end
+  if not (force and force.valid) then return nil end
   local ok_p, platforms = pcall(function() return force.platforms end)
-  if not ok_p or type(platforms) ~= "table" then
-    return nil
-  end
+  if not ok_p or type(platforms) ~= "table" then return nil end
   for _, idx in ipairs(util.sorted_keys(platforms)) do
     local pl = platforms[idx]
     if pl and pl.valid then
-      if platform_index and pl.index == platform_index then
-        return pl
-      end
-      if not platform_index and platform_name and pl.name == platform_name then
-        return pl
-      end
+      if platform_index and pl.index == platform_index then return pl end
+      if not platform_index and platform_name and pl.name == platform_name then return pl end
     end
   end
   return nil
@@ -108,9 +97,7 @@ local function stash_worn_gear(char)
 end
 
 local function restore_worn_gear(char, kit, slot_map)
-  if not (kit and kit.valid) then
-    return
-  end
+  if not (kit and kit.valid) then return end
   for i = 1, #(slot_map or {}) do
     local entry = slot_map[i]
     local stack = kit[entry.kit]
@@ -202,6 +189,7 @@ function M.board_rocket(rid, rec, args, stop_controls_fn)
   rec.planet = char.surface.name
   rec.spots = rec.spots or {}
   rec.spots[char.surface.name] = rec.position
+  actor_markers.clear_actor(rec)
   rec.character = nil
   char.destroy()
 
@@ -276,6 +264,7 @@ function M.land_on_planet(rid, rec)
 end
 
 local function lose_traveler(rec, tick, reason)
+  actor_markers.clear_actor(rec)
   local t = rec.travel
   if t and t.kit and t.kit.valid then
     t.kit.destroy()
@@ -302,10 +291,23 @@ local function finish_landing(rec, tick, spawn_fn)
   local kit, slot_map = t.kit, t.slots
   rec.travel = nil
   restore_worn_gear(char, kit, slot_map)
+  actor_markers.attach_actor(rec)
   events.push_actor(rec.actor_id, "space_travel_landed", {
     surface = rec.surface,
     position = util.round_pos(char.position, 2)
   })
+end
+
+local function enter_aboard(rec, t, force, tick, lost_reason)
+  local pl = find_platform_for_force(force, t.platform_index, t.platform_name)
+  if not (pl and pl.surface and pl.surface.valid) then
+    lose_traveler(rec, tick, lost_reason)
+    return
+  end
+  t.state, t.pod, t.since_tick = "aboard", nil, tick
+  rec.surface = pl.surface.name
+  rec.position = pl.hub and pl.hub.valid and util.pos_table(pl.hub.position) or { x = 0, y = 0 }
+  events.push_actor(rec.actor_id, "space_travel_aboard", { platform = pl.name })
 end
 
 function M.tick_travel(rec, tick, spawn_fn)
@@ -326,30 +328,10 @@ function M.tick_travel(rec, tick, spawn_fn)
       local ok_st, pstate = pcall(function() return pod.cargo_pod_state end)
       local parked = (t.last_surface ~= t.from) and ok_st and pstate == "parking"
       if (parked and elapsed >= MIN_ASCENT_TICKS) or elapsed > MAX_TRAVEL_TICKS then
-        local pl = find_platform_for_force(force, t.platform_index, t.platform_name)
-        if not (pl and pl.surface and pl.surface.valid) then
-          lose_traveler(rec, tick, "platform destroyed during ascent")
-          return
-        end
-        t.state = "aboard"
-        t.pod = nil
-        t.since_tick = tick
-        rec.surface = pl.surface.name
-        rec.position = pl.hub and pl.hub.valid and util.pos_table(pl.hub.position) or { x = 0, y = 0 }
-        events.push_actor(rec.actor_id, "space_travel_aboard", { platform = pl.name })
+        enter_aboard(rec, t, force, tick, "platform destroyed during ascent")
       end
     elseif (t.pod ~= nil and elapsed >= MIN_ASCENT_TICKS) or elapsed >= FALLBACK_ASCENT_TICKS then
-      local pl = find_platform_for_force(force, t.platform_index, t.platform_name)
-      if not (pl and pl.surface and pl.surface.valid) then
-        lose_traveler(rec, tick, "platform destroyed")
-        return
-      end
-      t.state = "aboard"
-      t.pod = nil
-      t.since_tick = tick
-      rec.surface = pl.surface.name
-      rec.position = pl.hub and pl.hub.valid and util.pos_table(pl.hub.position) or { x = 0, y = 0 }
-      events.push_actor(rec.actor_id, "space_travel_aboard", { platform = pl.name })
+      enter_aboard(rec, t, force, tick, "platform destroyed")
     end
     return
   end
