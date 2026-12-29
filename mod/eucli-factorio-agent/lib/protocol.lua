@@ -1,5 +1,6 @@
 -- lib/protocol.lua: EUCLI_RPC framing, structured error/ok envelopes,
--- 256-entry / 8 MiB rid idempotency cache, and UTF-8 safe bidirectional chunking.
+-- 256-entry / 8 MiB rid idempotency cache, and UTF-8 safe bidirectional chunking
+-- aligned with Go internal/rcon/chunking.go (chunk_id, index, total, total_bytes, mode).
 
 local util = require("lib.util")
 
@@ -8,6 +9,7 @@ local M = {}
 M.PROTOCOL_VERSION = 1
 M.MOD_VERSION = "0.1.0"
 M.RESPONSE_PREFIX = "EUCLI_RPC:"
+M.AUTO_CHUNK_THRESHOLD_BYTES = 48 * 1024
 
 local IDEMPOTENCY_MAX_ENTRIES = 256
 local IDEMPOTENCY_MAX_BYTES = 8 * 1024 * 1024
@@ -98,8 +100,21 @@ function M.payload_hash(req)
   return util.hash_string(canonical)
 end
 
---- Look up `rid` in the idempotency cache.
--- Returns: (cached_resp_or_nil, clash_err_or_nil)
+--- Read-only lookup of a cached response by rid (for WAL reconciliation).
+function M.idempotency_get(rid)
+  M.ensure_storage()
+  if type(rid) ~= "string" or rid == "" then
+    return nil
+  end
+  local entry = storage.idempotency.entries[rid]
+  if not entry then
+    return nil
+  end
+  local decoded = util.safe_json_decode(entry.response_json)
+  return type(decoded) == "table" and decoded or nil
+end
+
+--- Look up `rid` in the idempotency cache with payload hash validation.
 function M.idempotency_lookup(rid, p_hash)
   M.ensure_storage()
   local entry = storage.idempotency.entries[rid]
@@ -165,40 +180,58 @@ function M.idempotency_store(rid, p_hash, resp)
 end
 
 --- Store an outbound UTF-8 payload split into safe chunks for `chunk_get`.
-function M.store_outbound_chunks(raw_str, chunk_size)
+-- Returns canonical envelope matching Go internal/rcon/chunking.go:
+-- { chunk_id, total, total_bytes, mode = "response" | "data" }.
+function M.store_outbound_chunks(raw_str, chunk_size, mode)
   M.ensure_storage()
   local size = math.max(16, math.min(65536, math.floor(chunk_size or DEFAULT_CHUNK_SIZE)))
   local pieces = util.utf8_chunk_split(raw_str, size)
   storage.chunk_seq = storage.chunk_seq + 1
-  local download_id = "dl-" .. tostring(game and game.tick or 0) .. "-" .. tostring(storage.chunk_seq)
-  storage.chunks_out[download_id] = {
+  local chunk_id = "dl-" .. tostring(game and game.tick or 0) .. "-" .. tostring(storage.chunk_seq)
+  storage.chunks_out[chunk_id] = {
     chunks = pieces,
     total = #pieces,
     total_bytes = #raw_str,
     created_tick = game and game.tick or 0
   }
   return {
-    download_id = download_id,
-    total_chunks = #pieces,
+    chunk_id = chunk_id,
+    total = #pieces,
     total_bytes = #raw_str,
-    chunk_size = size
+    mode = mode == "response" and "response" or "data"
   }
 end
 
---- Handle `chunk_put`: upload one UTF-8 chunk into storage.chunks_in.
+--- Wrap an outbound response in a chunked envelope when exceeding threshold or explicitly requested.
+function M.maybe_chunk_response(resp, force_chunk, chunk_size)
+  if type(resp) ~= "table" then
+    return resp
+  end
+  local encoded = util.safe_json_encode(resp)
+  if not encoded then
+    return resp
+  end
+  if force_chunk == true or #encoded > M.AUTO_CHUNK_THRESHOLD_BYTES then
+    local env = M.store_outbound_chunks(encoded, chunk_size, "response")
+    return M.make_ok(resp.rid or "", env)
+  end
+  return resp
+end
+
+--- Handle `chunk_put`: upload one UTF-8 chunk into storage.chunks_in using canonical `chunk_id`.
 function M.handle_chunk_put(rid, args)
   M.ensure_storage()
   if type(args) ~= "table" then
     return M.make_err(rid, "INVALID_ARGUMENT", "chunk_put requires args object", "not_happened", false)
   end
-  local upload_id = type(args.upload_id) == "string" and args.upload_id or ""
+  local chunk_id = type(args.chunk_id) == "string" and args.chunk_id or ""
   local index = type(args.index) == "number" and math.floor(args.index) or 0
   local total = type(args.total) == "number" and math.floor(args.total) or 0
   local data = type(args.data) == "string" and args.data or nil
-  if upload_id == "" or index < 1 or total < 1 or index > total or data == nil then
-    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_put requires upload_id, 1<=index<=total, and string data", "not_happened", false)
+  if chunk_id == "" or index < 1 or total < 1 or index > total or data == nil then
+    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_put requires chunk_id, 1<=index<=total, and string data", "not_happened", false)
   end
-  local slot = storage.chunks_in[upload_id]
+  local slot = storage.chunks_in[chunk_id]
   if not slot then
     slot = {
       total = total,
@@ -207,9 +240,9 @@ function M.handle_chunk_put(rid, args)
       bytes = 0,
       created_tick = game and game.tick or 0
     }
-    storage.chunks_in[upload_id] = slot
+    storage.chunks_in[chunk_id] = slot
   elseif slot.total ~= total then
-    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_put total mismatch for upload_id", "not_happened", false)
+    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_put total mismatch for chunk_id", "not_happened", false)
   end
 
   local prev = slot.parts[index]
@@ -225,7 +258,7 @@ function M.handle_chunk_put(rid, args)
   slot.updated_tick = game and game.tick or 0
 
   return M.make_ok(rid, {
-    upload_id = upload_id,
+    chunk_id = chunk_id,
     index = index,
     total = total,
     received = slot.received,
@@ -233,18 +266,22 @@ function M.handle_chunk_put(rid, args)
   })
 end
 
---- Handle `chunk_commit`: reassemble uploaded chunks, dispatch inner request,
--- and optionally chunk large outbound responses via `store_outbound_chunks`.
+--- Handle `chunk_commit`: reassemble uploaded chunks by `chunk_id`, dispatch inner request,
+-- and chunk outbound responses if requested or oversized.
 function M.handle_chunk_commit(rid, args, dispatch_fn)
   M.ensure_storage()
-  if type(args) ~= "table" or type(args.upload_id) ~= "string" or args.upload_id == "" then
-    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_commit requires upload_id", "not_happened", false)
+  if type(args) ~= "table" or type(args.chunk_id) ~= "string" or args.chunk_id == "" then
+    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_commit requires chunk_id", "not_happened", false)
   end
-  local upload_id = args.upload_id
-  local slot = storage.chunks_in[upload_id]
+  local chunk_id = args.chunk_id
+  local slot = storage.chunks_in[chunk_id]
   if not slot then
-    return M.make_err(rid, "INVALID_ARGUMENT", "unknown upload_id: " .. upload_id, "not_happened", false)
+    return M.make_err(rid, "INVALID_ARGUMENT", "unknown chunk_id: " .. chunk_id, "not_happened", false)
   end
+  if type(args.total) == "number" and math.floor(args.total) ~= slot.total then
+    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_commit total mismatch for chunk_id", "not_happened", false)
+  end
+
   local pieces = {}
   for i = 1, slot.total do
     local p = slot.parts[i]
@@ -255,19 +292,18 @@ function M.handle_chunk_commit(rid, args, dispatch_fn)
         "missing chunk index " .. tostring(i) .. " of " .. tostring(slot.total),
         "not_happened",
         true,
-        { upload_id = upload_id, missing_index = i }
+        { chunk_id = chunk_id, missing_index = i }
       )
     end
     pieces[i] = p
   end
-  storage.chunks_in[upload_id] = nil
+  storage.chunks_in[chunk_id] = nil
   local combined = table.concat(pieces)
 
-  -- Optional echo/download mode for explicit outbound chunk testing or raw payload storage.
   if args.echo_chunked == true then
-    local info = M.store_outbound_chunks(combined, args.chunk_size)
-    info.upload_id = upload_id
-    return M.make_ok(rid, info)
+    local mode = args.mode == "response" and "response" or "data"
+    local env = M.store_outbound_chunks(combined, args.chunk_size, mode)
+    return M.make_ok(rid, env)
   end
 
   local inner_req, dec_err = util.safe_json_decode(combined)
@@ -276,25 +312,20 @@ function M.handle_chunk_commit(rid, args, dispatch_fn)
   end
   inner_req.rid = inner_req.rid or rid
   local inner_resp = dispatch_fn(inner_req)
-  if args.chunk_response == true then
-    local encoded = util.safe_json_encode(inner_resp) or "{}"
-    local info = M.store_outbound_chunks(encoded, args.chunk_size)
-    info.chunked = true
-    return M.make_ok(rid, info)
-  end
   inner_resp.rid = rid
-  return inner_resp
+  return M.maybe_chunk_response(inner_resp, args.chunk_response == true, args.chunk_size)
 end
 
---- Handle `chunk_get`: retrieve one UTF-8 safe outbound chunk by download_id and 1-based index.
+--- Handle `chunk_get`: retrieve one UTF-8 safe outbound chunk by `chunk_id` and 1-based `index`.
 function M.handle_chunk_get(rid, args)
   M.ensure_storage()
-  if type(args) ~= "table" or type(args.download_id) ~= "string" or args.download_id == "" then
-    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_get requires download_id", "not_happened", false)
+  if type(args) ~= "table" or type(args.chunk_id) ~= "string" or args.chunk_id == "" then
+    return M.make_err(rid, "INVALID_ARGUMENT", "chunk_get requires chunk_id", "not_happened", false)
   end
-  local slot = storage.chunks_out[args.download_id]
+  local chunk_id = args.chunk_id
+  local slot = storage.chunks_out[chunk_id]
   if not slot then
-    return M.make_err(rid, "INVALID_ARGUMENT", "unknown or expired download_id: " .. args.download_id, "not_happened", false)
+    return M.make_err(rid, "INVALID_ARGUMENT", "unknown or expired chunk_id: " .. chunk_id, "not_happened", false)
   end
   local index = type(args.index) == "number" and math.floor(args.index) or 1
   if index < 1 or index > slot.total then
@@ -303,10 +334,10 @@ function M.handle_chunk_get(rid, args)
   local data = slot.chunks[index]
   local done = (index == slot.total)
   if done and args.keep ~= true then
-    storage.chunks_out[args.download_id] = nil
+    storage.chunks_out[chunk_id] = nil
   end
   return M.make_ok(rid, {
-    download_id = args.download_id,
+    chunk_id = chunk_id,
     index = index,
     total = slot.total,
     total_bytes = slot.total_bytes,

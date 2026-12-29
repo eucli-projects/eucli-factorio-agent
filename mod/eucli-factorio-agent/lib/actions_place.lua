@@ -253,6 +253,19 @@ function M.start_construct(rid, rec, args, start_task_fn)
   return proto.make_ok(rid, receipt)
 end
 
+local function ghost_quality_name(ghost)
+  local ok_q, q = pcall(function() return ghost.quality end)
+  if ok_q and q ~= nil then
+    if type(q) == "string" then
+      return q
+    end
+    if q.name then
+      return q.name
+    end
+  end
+  return "normal"
+end
+
 function M.tick_construct(rec, task, tick, finish_task_fn)
   local char = rec.character
   local st = task.state
@@ -271,8 +284,9 @@ function M.tick_construct(rec, task, tick, finish_task_fn)
     local g = ghosts[i]
     if g.valid then
       local iname, icnt = util.get_entity_item_to_place(g.ghost_name)
-      if iname and char.get_item_count(iname) >= (icnt or 1) then
-        buildable[#buildable + 1] = { ghost = g, item = iname, count = icnt or 1 }
+      local qname = ghost_quality_name(g)
+      if iname and char.get_item_count({ name = iname, quality = qname }) >= (icnt or 1) then
+        buildable[#buildable + 1] = { ghost = g, item = iname, count = icnt or 1, quality = qname }
       end
     end
   end
@@ -289,18 +303,22 @@ function M.tick_construct(rec, task, tick, finish_task_fn)
     local entry = buildable[i]
     local g = entry.ghost
     if g.valid and within_build_distance(char, g.ghost_name, g.position) then
-      if char.get_item_count(entry.item) >= entry.count then
+      if char.get_item_count({ name = entry.item, quality = entry.quality }) >= entry.count then
         local _, revived = g.revive({ raise_revive = true, overflow = main_inv })
         if revived and revived.valid then
-          char.remove_item({ name = entry.item, count = entry.count })
-          if revived.unit_number then
-            rec.built = rec.built or {}
-            rec.built[revived.unit_number] = true
+          local removed = char.remove_item({ name = entry.item, count = entry.count, quality = entry.quality })
+          if removed < entry.count then
+            revived.destroy()
+          else
+            if revived.unit_number then
+              rec.built = rec.built or {}
+              rec.built[revived.unit_number] = true
+            end
+            guards.mark_dirty(char.surface, revived.bounding_box)
+            st.built_count = st.built_count + 1
+            revived_now = revived_now + 1
+            st.walk = nil
           end
-          guards.mark_dirty(char.surface, revived.bounding_box)
-          st.built_count = st.built_count + 1
-          revived_now = revived_now + 1
-          st.walk = nil
         end
       end
     end

@@ -232,6 +232,12 @@ local function dispatch_json(raw_json, caller_key)
     local rid = type(req.rid) == "string" and req.rid or ""
     return proto.frame_response(proto.make_err(rid, "INTERNAL_ERROR", tostring(resp), "unknown", false))
   end
+  local act = type(req.action) == "string" and req.action or ""
+  if act ~= "chunk_get" and act ~= "chunk_put" then
+    local req_args = type(req.args) == "table" and req.args or nil
+    local force_chunk = req_args ~= nil and req_args.chunk_response == true and act ~= "chunk_commit"
+    resp = proto.maybe_chunk_response(resp, force_chunk, req_args and req_args.chunk_size)
+  end
   return proto.frame_response(resp)
 end
 

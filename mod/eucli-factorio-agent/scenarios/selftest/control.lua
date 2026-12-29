@@ -63,6 +63,12 @@ local function step_walk_monitor(st)
 
   local ts = H.rpc({ v = 1, rid = "st-wstat-" .. tostring(game.tick), action = "task_status", args = { task_id = st.walk_task_id } })
   local status = ts and ts.ok and ts.data and ts.data.status or "unknown"
+  if not st.walk_rid_active_checked and status == "running" then
+    local by_rid = H.rpc({ v = 1, rid = "st-wrid-active", action = "task_status", args = { rid = "st-move-1" } })
+    st.walk_rid_active_ok = by_rid and by_rid.ok and by_rid.data and by_rid.data.found == true
+      and by_rid.data.status == "running" and by_rid.data.task_id == st.walk_task_id
+    st.walk_rid_active_checked = true
+  end
   if status == "completed" then
     local final_dist = H.distance(cur, { x = 10, y = 0 })
     local elapsed = game.tick - st.phase_start_tick
@@ -236,11 +242,85 @@ local function step_repair_monitor(st)
     local dur_used = (pack == nil) or (pack.durability < st.repair_dur_before)
     H.record(st, "real_script_repair", full and dur_used,
       string.format("full=%s dur_before=%.1f dur_after=%.1f", tostring(full), st.repair_dur_before or 0, pack and pack.durability or 0))
-    st.phase = "estop_start"
+    st.phase = "quality_ghost_start"
     return
   end
   if status == "failed" or (game.tick - st.phase_start_tick) > 300 then
     H.record(st, "real_script_repair", false, "repair timed out or failed: " .. tostring(status))
+    st.phase = "quality_ghost_start"
+  end
+end
+
+local function step_quality_ghost_start(st)
+  if script.active_mods["space-age"] == nil or not (prototypes.quality and prototypes.quality["uncommon"]) then
+    H.record(st, "ghost_construct_quality_zero_cheat", true, "skipped (space-age quality inactive)")
+    st.phase = "estop_start"
+    return
+  end
+  local surface = game.surfaces[1]
+  local force = game.forces["player"]
+  local alpha_char = H.find_character_by_unit(surface, st.alpha_unit)
+  local qpos = { x = math.floor(alpha_char.position.x) + 6, y = math.floor(alpha_char.position.y) - 6 }
+  surface.create_entity({
+    name = "entity-ghost",
+    inner_name = "stone-furnace",
+    quality = "uncommon",
+    position = qpos,
+    force = force
+  })
+  -- Give ONLY normal stone-furnace first: must NOT revive uncommon ghost!
+  alpha_char.insert({ name = "stone-furnace", count = 1, quality = "normal" })
+  st.qghost_pos = qpos
+  st.qghost_normal_before = alpha_char.get_item_count({ name = "stone-furnace", quality = "normal" })
+  local gc1 = H.rpc({
+    v = 1, rid = "st-qconstruct-1", actor_id = "alpha", epoch = st.alpha_epoch,
+    action = "actor_construct", args = { position = qpos, radius = 12 }
+  })
+  st.qconstruct1_id = gc1 and gc1.ok and gc1.data.task_id or nil
+  st.phase = "quality_ghost_verify_reject"
+  st.phase_start_tick = game.tick
+end
+
+local function step_quality_ghost_verify_reject(st)
+  local surface = game.surfaces[1]
+  local ts = st.qconstruct1_id and H.rpc({ v = 1, rid = "st-qg1-" .. tostring(game.tick), action = "task_status", args = { task_id = st.qconstruct1_id } })
+  local status = ts and ts.ok and ts.data and ts.data.status or "failed"
+  if status == "completed" or status == "failed" or (game.tick - st.phase_start_tick) > 120 then
+    local alpha_char = H.find_character_by_unit(surface, st.alpha_unit)
+    local ghost_still = surface.find_entities_filtered({ position = st.qghost_pos, radius = 1, type = "entity-ghost" })
+    local normal_kept = alpha_char.get_item_count({ name = "stone-furnace", quality = "normal" }) == st.qghost_normal_before
+    st.qghost_rejected_normal = (#ghost_still == 1) and normal_kept and (surface.find_entity("stone-furnace", st.qghost_pos) == nil)
+    -- Now provide exact uncommon stone-furnace and verify clean revival.
+    alpha_char.insert({ name = "stone-furnace", count = 1, quality = "uncommon" })
+    local gc2 = H.rpc({
+      v = 1, rid = "st-qconstruct-2", actor_id = "alpha", epoch = st.alpha_epoch,
+      action = "actor_construct", args = { position = st.qghost_pos, radius = 12 }
+    })
+    st.qconstruct2_id = gc2 and gc2.ok and gc2.data.task_id or nil
+    st.phase = "quality_ghost_verify_accept"
+    st.phase_start_tick = game.tick
+  end
+end
+
+local function step_quality_ghost_verify_accept(st)
+  local surface = game.surfaces[1]
+  local ts = st.qconstruct2_id and H.rpc({ v = 1, rid = "st-qg2-" .. tostring(game.tick), action = "task_status", args = { task_id = st.qconstruct2_id } })
+  local status = ts and ts.ok and ts.data and ts.data.status or "failed"
+  if status == "completed" then
+    local alpha_char = H.find_character_by_unit(surface, st.alpha_unit)
+    local built = surface.find_entity("stone-furnace", st.qghost_pos)
+    local built_uncommon = built and built.valid and built.quality and built.quality.name == "uncommon"
+    local unc_rem = alpha_char.get_item_count({ name = "stone-furnace", quality = "uncommon" })
+    local norm_rem = alpha_char.get_item_count({ name = "stone-furnace", quality = "normal" })
+    local ok_all = st.qghost_rejected_normal and built_uncommon and unc_rem == 0 and norm_rem == st.qghost_normal_before
+    H.record(st, "ghost_construct_quality_zero_cheat", ok_all,
+      string.format("reject_normal=%s built_uncommon=%s unc_rem=%d norm_rem=%d",
+        tostring(st.qghost_rejected_normal), tostring(built_uncommon), unc_rem, norm_rem))
+    st.phase = "estop_start"
+    return
+  end
+  if status == "failed" or (game.tick - st.phase_start_tick) > 200 then
+    H.record(st, "ghost_construct_quality_zero_cheat", false, "quality construct failed: status=" .. tostring(status))
     st.phase = "estop_start"
   end
 end
@@ -301,6 +381,29 @@ local function step_estop_hold(st)
       tostring(st.estop_running_before), tostring(st.estop_after_status), tostring(st.estop_imm_walk),
       tostring(hold_walk), drift, tostring(st.estop_write_refused), tostring(resumed_ok)))
 
+  -- WAL reconciliation by rid: active task, archived task, sync write ok/fail, and unknown rid/task_id -> found=false
+  local r_arch = H.rpc({ v = 1, rid = "st-rec-arch", action = "task_status", args = { rid = "st-move-1" } })
+  local r_sync_ok = H.rpc({ v = 1, rid = "st-rec-sync-ok", action = "task_status", args = { rid = "st-place-1" } })
+  local r_sync_err = H.rpc({ v = 1, rid = "st-rec-sync-err", action = "task_status", args = { rid = "st-neg-noitem" } })
+  local r_miss_rid = H.rpc({ v = 1, rid = "st-rec-miss-rid", action = "task_status", args = { rid = "never-existed-rid-999" } })
+  local r_miss_tid = H.rpc({ v = 1, rid = "st-rec-miss-tid", action = "task_status", args = { task_id = "task-never-999" } })
+  local rec_ok = (st.walk_rid_active_ok == true)
+    and r_arch and r_arch.ok and r_arch.data.found == true and r_arch.data.status == "completed" and r_arch.data.task_id == st.walk_task_id
+    and r_sync_ok and r_sync_ok.ok and r_sync_ok.data.found == true and r_sync_ok.data.status == "completed"
+    and r_sync_ok.data.result and r_sync_ok.data.result.name == "wooden-chest"
+    and r_sync_err and r_sync_err.ok and r_sync_err.data.found == true and r_sync_err.data.status == "failed"
+    and r_sync_err.data.error and r_sync_err.data.error.code == "NO_ITEMS"
+    and r_miss_rid and r_miss_rid.ok and r_miss_rid.data.found == false and r_miss_rid.data.status == "not_happened"
+    and r_miss_tid and r_miss_tid.ok and r_miss_tid.data.found == false and r_miss_tid.data.status == "not_happened"
+  H.record(st, "task_status_rid_reconcile", rec_ok,
+    string.format("active=%s arch=%s sync_ok=%s sync_err=%s miss_rid=%s miss_tid=%s",
+      tostring(st.walk_rid_active_ok),
+      tostring(r_arch and r_arch.data and r_arch.data.status),
+      tostring(r_sync_ok and r_sync_ok.data and r_sync_ok.data.status),
+      tostring(r_sync_err and r_sync_err.data and r_sync_err.data.status),
+      tostring(r_miss_rid and r_miss_rid.data and r_miss_rid.data.found),
+      tostring(r_miss_tid and r_miss_tid.data and r_miss_tid.data.found)))
+
   local esum = H.rpc({ v = 1, rid = "st-esum-1", actor_id = "alpha", action = "events_summary" })
   local epoll = H.rpc({ v = 1, rid = "st-epoll-1", actor_id = "alpha", action = "events_poll", args = { scope = "both", limit = 50 } })
   local ev_ok = esum and esum.ok and esum.data.global and esum.data.global.latest_seq >= 1
@@ -340,6 +443,12 @@ script.on_event(defines.events.on_tick, function()
     step_construct_monitor(st)
   elseif st.phase == "repair_monitor" then
     step_repair_monitor(st)
+  elseif st.phase == "quality_ghost_start" then
+    step_quality_ghost_start(st)
+  elseif st.phase == "quality_ghost_verify_reject" then
+    step_quality_ghost_verify_reject(st)
+  elseif st.phase == "quality_ghost_verify_accept" then
+    step_quality_ghost_verify_accept(st)
   elseif st.phase == "estop_start" then
     step_estop_start(st)
   elseif st.phase == "estop_verify" then

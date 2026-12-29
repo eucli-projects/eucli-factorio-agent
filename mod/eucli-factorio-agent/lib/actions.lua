@@ -1,5 +1,5 @@
 -- lib/actions.lua: unified physical action dispatcher, task lifecycle manager,
--- bounded task receipt archive, and tick driver.
+-- bounded task receipt archive with by_rid reconciliation index, and tick driver.
 
 local util = require("lib.util")
 local proto = require("lib.protocol")
@@ -19,13 +19,18 @@ function M.ensure_storage()
   storage.tasks = storage.tasks or {
     seq = 0,
     by_id = {},
+    by_rid = {},
     order = {}
   }
+  storage.tasks.by_id = storage.tasks.by_id or {}
+  storage.tasks.by_rid = storage.tasks.by_rid or {}
+  storage.tasks.order = storage.tasks.order or {}
   move.ensure_storage()
 end
 
 local function make_receipt(task)
   return {
+    found = true,
     task_id = task.task_id,
     rid = task.rid,
     actor_id = task.actor_id,
@@ -42,10 +47,18 @@ end
 local function archive_task(task)
   M.ensure_storage()
   local store = storage.tasks
-  store.by_id[task.task_id] = make_receipt(task)
+  local receipt = make_receipt(task)
+  store.by_id[task.task_id] = receipt
+  if type(task.rid) == "string" and task.rid ~= "" then
+    store.by_rid[task.rid] = task.task_id
+  end
   store.order[#store.order + 1] = task.task_id
   while #store.order > MAX_TASK_ARCHIVE do
     local old_id = table.remove(store.order, 1)
+    local old_rec = store.by_id[old_id]
+    if old_rec and type(old_rec.rid) == "string" and store.by_rid[old_rec.rid] == old_id then
+      store.by_rid[old_rec.rid] = nil
+    end
     store.by_id[old_id] = nil
   end
 end
@@ -107,23 +120,100 @@ function M.start_task(rec, rid, action, state)
   return make_receipt(task)
 end
 
+local function find_active_by_task_id(task_id)
+  local ids = util.sorted_keys(storage.agents or {})
+  for i = 1, #ids do
+    local rec = storage.agents[ids[i]]
+    if rec and rec.active_task and rec.active_task.task_id == task_id then
+      return make_receipt(rec.active_task)
+    end
+  end
+  return nil
+end
+
+local function find_active_by_rid(lookup_rid)
+  local ids = util.sorted_keys(storage.agents or {})
+  for i = 1, #ids do
+    local rec = storage.agents[ids[i]]
+    if rec and rec.active_task and rec.active_task.rid == lookup_rid then
+      return make_receipt(rec.active_task)
+    end
+  end
+  return nil
+end
+
+local function lookup_by_rid(lookup_rid)
+  local active = find_active_by_rid(lookup_rid)
+  if active then
+    return active
+  end
+  local mapped_id = storage.tasks.by_rid[lookup_rid]
+  if mapped_id then
+    local archived = storage.tasks.by_id[mapped_id]
+    if archived then
+      return archived
+    end
+  end
+  -- Fallback to idempotency cache for synchronous write operations (e.g. actor_place, actor_transfer).
+  local cached = proto.idempotency_get(lookup_rid)
+  if cached then
+    if cached.ok == true then
+      return {
+        found = true,
+        rid = lookup_rid,
+        status = "completed",
+        result = cached.data
+      }
+    end
+    return {
+      found = true,
+      rid = lookup_rid,
+      status = "failed",
+      error = cached.error
+    }
+  end
+  return nil
+end
+
+--- Read-only status & WAL reconciliation query: task_id -> rid (incl. idempotency) -> actor_id.
 function M.handle_task_status(rid, req)
   M.ensure_storage()
   local args = type(req.args) == "table" and req.args or {}
   local task_id = type(args.task_id) == "string" and args.task_id or ""
+  local lookup_rid = type(args.rid) == "string" and args.rid or ""
+
   if task_id ~= "" then
-    local ids = util.sorted_keys(storage.agents or {})
-    for i = 1, #ids do
-      local rec = storage.agents[ids[i]]
-      if rec and rec.active_task and rec.active_task.task_id == task_id then
-        return proto.make_ok(rid, make_receipt(rec.active_task))
-      end
+    local active = find_active_by_task_id(task_id)
+    if active then
+      return proto.make_ok(rid, active)
     end
     local archived = storage.tasks.by_id[task_id]
     if archived then
       return proto.make_ok(rid, archived)
     end
-    return proto.make_err(rid, "INVALID_ARGUMENT", "unknown task_id: " .. task_id, "not_happened", false)
+    if lookup_rid == "" then
+      return proto.make_ok(rid, {
+        found = false,
+        status = "not_happened",
+        task_id = task_id
+      })
+    end
+  end
+
+  if lookup_rid ~= "" then
+    local resolved = lookup_by_rid(lookup_rid)
+    if resolved then
+      return proto.make_ok(rid, resolved)
+    end
+    local miss = {
+      found = false,
+      status = "not_happened",
+      rid = lookup_rid
+    }
+    if task_id ~= "" then
+      miss.task_id = task_id
+    end
+    return proto.make_ok(rid, miss)
   end
 
   local actor_id = (type(args.actor_id) == "string" and args.actor_id ~= "" and args.actor_id) or req.actor_id

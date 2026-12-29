@@ -60,20 +60,21 @@ function M.run_initial_contracts(st)
   H.record(st, "idempotency_cache_and_clash", idem_ok,
     "clash_code=" .. tostring(clash and clash.error and clash.error.code))
 
-  -- UTF-8 Chinese bidirectional chunking (chunk_put + chunk_commit + chunk_get)
+  -- UTF-8 Chinese bidirectional chunking aligned with Go internal/rcon/chunking.go
+  -- Tests both data mode (echo_chunked) and response mode (chunk_response=true).
   local utf8_sample = "异星工厂2.1空间时代-零作弊多角色协议测试-铁矿采掘与产线调度★" .. string.rep("中文分片边界校验测试_", 6)
-  local upload_id = "up-utf8-1"
+  local chunk_id = "up-utf8-1"
   local half = math.floor(#utf8_sample / 2)
-  local put1 = H.rpc({ v = 1, rid = "st-cput-1", action = "chunk_put", args = { upload_id = upload_id, index = 1, total = 2, data = string.sub(utf8_sample, 1, half) } })
-  local put2 = H.rpc({ v = 1, rid = "st-cput-2", action = "chunk_put", args = { upload_id = upload_id, index = 2, total = 2, data = string.sub(utf8_sample, half + 1) } })
-  local com = H.rpc({ v = 1, rid = "st-ccom-1", action = "chunk_commit", args = { upload_id = upload_id, echo_chunked = true, chunk_size = 23 } })
+  local put1 = H.rpc({ v = 1, rid = "st-cput-1", action = "chunk_put", args = { chunk_id = chunk_id, index = 1, total = 2, data = string.sub(utf8_sample, 1, half) } })
+  local put2 = H.rpc({ v = 1, rid = "st-cput-2", action = "chunk_put", args = { chunk_id = chunk_id, index = 2, total = 2, data = string.sub(utf8_sample, half + 1) } })
+  local com = H.rpc({ v = 1, rid = "st-ccom-1", action = "chunk_commit", args = { chunk_id = chunk_id, total = 2, echo_chunked = true, chunk_size = 23 } })
   local rebuilt = {}
   local chunk_valid_utf8 = true
-  if com and com.ok and com.data and com.data.download_id then
-    local total_out = com.data.total_chunks or 0
+  if com and com.ok and com.data and com.data.chunk_id and com.data.mode == "data" then
+    local total_out = com.data.total or 0
     for idx = 1, total_out do
-      local g = H.rpc({ v = 1, rid = "st-cget-" .. tostring(idx), action = "chunk_get", args = { download_id = com.data.download_id, index = idx } })
-      if not (g and g.ok and type(g.data.data) == "string") then
+      local g = H.rpc({ v = 1, rid = "st-cget-" .. tostring(idx), action = "chunk_get", args = { chunk_id = com.data.chunk_id, index = idx } })
+      if not (g and g.ok and type(g.data.data) == "string" and g.data.chunk_id == com.data.chunk_id and g.data.total == total_out) then
         chunk_valid_utf8 = false
         break
       end
@@ -86,9 +87,34 @@ function M.run_initial_contracts(st)
   else
     chunk_valid_utf8 = false
   end
-  local roundtrip_ok = put1 and put1.ok and put2 and put2.ok and chunk_valid_utf8 and (table.concat(rebuilt) == utf8_sample)
+
+  -- Also verify mode="response" full envelope chunking over chunk_put + chunk_commit + chunk_get
+  local inner_json = helpers.table_to_json({ v = 1, rid = "st-cresp-1", action = "version" })
+  local put_r = H.rpc({ v = 1, rid = "st-cput-r1", action = "chunk_put", args = { chunk_id = "up-resp-1", index = 1, total = 1, data = inner_json } })
+  local com_r = H.rpc({ v = 1, rid = "st-cresp-1", action = "chunk_commit", args = { chunk_id = "up-resp-1", total = 1, chunk_response = true, chunk_size = 37 } })
+  local resp_mode_ok = false
+  if put_r and put_r.ok and com_r and com_r.ok and com_r.data and com_r.data.mode == "response" and com_r.data.chunk_id then
+    local parts = {}
+    local ok_all = true
+    for idx = 1, (com_r.data.total or 0) do
+      local g = H.rpc({ v = 1, rid = "st-cget-r-" .. tostring(idx), action = "chunk_get", args = { chunk_id = com_r.data.chunk_id, index = idx } })
+      if not (g and g.ok and type(g.data.data) == "string") then
+        ok_all = false
+        break
+      end
+      parts[#parts + 1] = g.data.data
+    end
+    if ok_all then
+      local ok_dec, decoded = pcall(helpers.json_to_table, table.concat(parts))
+      resp_mode_ok = ok_dec and type(decoded) == "table" and decoded.ok == true and decoded.rid == "st-cresp-1"
+        and decoded.data and decoded.data.protocol_version == 1
+    end
+  end
+
+  local roundtrip_ok = put1 and put1.ok and put2 and put2.ok and chunk_valid_utf8 and (table.concat(rebuilt) == utf8_sample) and resp_mode_ok
   H.record(st, "utf8_bidirectional_chunking", roundtrip_ok,
-    string.format("bytes=%d chunks=%s exact=%s", #utf8_sample, tostring(com and com.data and com.data.total_chunks), tostring(table.concat(rebuilt) == utf8_sample)))
+    string.format("bytes=%d chunks=%s exact=%s resp_mode=%s",
+      #utf8_sample, tostring(com and com.data and com.data.total), tostring(table.concat(rebuilt) == utf8_sample), tostring(resp_mode_ok)))
   return true
 end
 
