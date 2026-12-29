@@ -9,12 +9,13 @@ import (
 type State string
 
 const (
-	StatePrepared  State = "prepared"
-	StateSubmitted State = "submitted"
-	StateCompleted State = "completed"
-	StateFailed    State = "failed"
-	StateCancelled State = "cancelled"
-	StateUncertain State = "uncertain"
+	StatePrepared    State = "prepared"
+	StateSubmitted   State = "submitted"
+	StateCompleted   State = "completed"
+	StateFailed      State = "failed"
+	StateCancelled   State = "cancelled"
+	StateUncertain   State = "uncertain"
+	StateNotHappened State = "not_happened"
 )
 
 // Entry represents one durable idempotency record linking caller request_id to mod task_id.
