@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"eucli-factorio-agent/internal/exitcode"
@@ -30,9 +29,29 @@ func (a *appContext) cmdConfig(args []string) error {
 		return a.cmdConfigSet(rest)
 	case "reset":
 		return a.cmdConfigReset(rest)
+	case "server":
+		return a.cmdConfigServer(rest)
 	default:
-		return exitcode.InvalidArg(fmt.Sprintf("config 未知子命令 %q（支持 show / set / reset）", sub))
+		return exitcode.InvalidArg(fmt.Sprintf("config 未知子命令 %q（支持 show / set / reset / server）", sub))
 	}
+}
+
+func redactServer(p store.ServerProfile) store.ServerProfile {
+	out := p
+	out.RCONPassword = maskSecret(p.RCONPassword)
+	return out
+}
+
+func redactConfig(cfg store.Config) store.Config {
+	out := cfg
+	if len(cfg.Servers) == 0 {
+		return out
+	}
+	out.Servers = make(map[string]store.ServerProfile, len(cfg.Servers))
+	for name, srv := range cfg.Servers {
+		out.Servers[name] = redactServer(srv)
+	}
+	return out
 }
 
 func (a *appContext) cmdConfigShow(rest []string) error {
@@ -67,13 +86,27 @@ func (a *appContext) cmdConfigShow(rest []string) error {
 	if err != nil {
 		return err
 	}
+	safeCfg := redactConfig(cfg)
 	if a.jsonMode {
-		return a.writeJSON(map[string]any{"dataDir": resolved, "config": cfg})
+		return a.writeJSON(map[string]any{"dataDir": resolved, "config": safeCfg})
 	}
 	_, _ = fmt.Fprintf(a.stdout, "数据目录: %s（来源：%s）\n", resolved.Path, resolved.Source)
-	_, _ = fmt.Fprintf(a.stdout, "配置版本: %d\n", cfg.Version)
-	_, _ = fmt.Fprintf(a.stdout, "日志级别: %s\n", cfg.LogLevel)
-	_, _ = fmt.Fprintf(a.stdout, "备注内容: %q\n", cfg.Note)
+	_, _ = fmt.Fprintf(a.stdout, "配置版本: %d\n", safeCfg.Version)
+	_, _ = fmt.Fprintf(a.stdout, "日志级别: %s\n", safeCfg.LogLevel)
+	_, _ = fmt.Fprintf(a.stdout, "备注内容: %q\n", safeCfg.Note)
+	names := safeCfg.SortedServerNames()
+	if len(names) > 0 {
+		_, _ = fmt.Fprintf(a.stdout, "服务器列表 (%d):\n", len(names))
+		for _, name := range names {
+			srv := safeCfg.Servers[name]
+			pw := srv.RCONPassword
+			if pw == "" {
+				pw = "(未设置)"
+			}
+			_, _ = fmt.Fprintf(a.stdout, "  %-14s %s:%d password=%s allowRemote=%v defaultActor=%q\n",
+				name, srv.Host, srv.RCONPort, pw, srv.AllowRemote, srv.DefaultActor)
+		}
+	}
 	return nil
 }
 
@@ -96,14 +129,15 @@ func (a *appContext) cmdConfigSet(rest []string) error {
 	if err != nil {
 		return err
 	}
+	safeSaved := redactConfig(saved)
 	if a.jsonMode {
-		return a.writeJSON(map[string]any{"dryRun": req.DryRun, "dataDir": resolved, "config": saved})
+		return a.writeJSON(map[string]any{"dryRun": req.DryRun, "dataDir": resolved, "config": safeSaved})
 	}
 	if req.DryRun {
-		_, _ = fmt.Fprintf(a.stdout, "[预演] 配置校验通过（目标版本=%d，日志级别=%s，未写入磁盘）\n", saved.Version, saved.LogLevel)
+		_, _ = fmt.Fprintf(a.stdout, "[预演] 配置校验通过（目标版本=%d，日志级别=%s，未写入磁盘）\n", safeSaved.Version, safeSaved.LogLevel)
 		return nil
 	}
-	_, _ = fmt.Fprintf(a.stdout, "已更新便携配置（版本=%d，日志级别=%s，目录=%s）\n", saved.Version, saved.LogLevel, resolved.Path)
+	_, _ = fmt.Fprintf(a.stdout, "已更新便携配置（版本=%d，日志级别=%s，目录=%s）\n", safeSaved.Version, safeSaved.LogLevel, resolved.Path)
 	return nil
 }
 
@@ -161,14 +195,15 @@ func (a *appContext) cmdConfigReset(rest []string) error {
 	if err != nil {
 		return err
 	}
+	safeSaved := redactConfig(saved)
 	if a.jsonMode {
-		return a.writeJSON(map[string]any{"dryRun": dryRun, "dataDir": resolved, "config": saved})
+		return a.writeJSON(map[string]any{"dryRun": dryRun, "dataDir": resolved, "config": safeSaved})
 	}
 	if dryRun {
-		_, _ = fmt.Fprintf(a.stdout, "[预演] 重置配置校验通过（目标版本=%d，未写入磁盘）\n", saved.Version)
+		_, _ = fmt.Fprintf(a.stdout, "[预演] 重置配置校验通过（目标版本=%d，未写入磁盘）\n", safeSaved.Version)
 		return nil
 	}
-	_, _ = fmt.Fprintf(a.stdout, "已重置便携配置为默认值（版本=%d，目录=%s）\n", saved.Version, resolved.Path)
+	_, _ = fmt.Fprintf(a.stdout, "已重置便携配置为默认值（版本=%d，目录=%s）\n", safeSaved.Version, resolved.Path)
 	return nil
 }
 
@@ -273,12 +308,4 @@ func (a *appContext) applyConfigSetFlag(rest []string, idx *int, arg string, st 
 		}
 		return false, nil
 	}
-}
-
-func parseNonNegInt(raw, flagName string) (int, error) {
-	v, err := strconv.Atoi(strings.TrimSpace(raw))
-	if err != nil || v < 0 {
-		return 0, exitcode.InvalidArg(fmt.Sprintf("%s 必须是非负整数，收到 %q", flagName, raw))
-	}
-	return v, nil
 }
