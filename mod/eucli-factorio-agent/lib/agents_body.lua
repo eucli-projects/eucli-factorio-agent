@@ -3,6 +3,7 @@
 -- scripted repair using drain_durability, quality-preserving fast_replace placement, and control halts.
 
 local util = require("lib.util")
+local guards = require("lib.guards")
 local craft_tracker = require("lib.craft_tracker")
 
 local M = {}
@@ -34,10 +35,12 @@ function M.chart_sight(char)
       break
     end
   end
-  char.force.chart(surface, {
+  local sight_box = {
     { p.x - SIGHT_RADIUS, p.y - SIGHT_RADIUS },
     { p.x + SIGHT_RADIUS, p.y + SIGHT_RADIUS }
-  })
+  }
+  char.force.chart(surface, sight_box)
+  guards.record_charted_area(char.force, surface, sight_box)
 end
 
 local function ring_slot_pos(origin, slot)

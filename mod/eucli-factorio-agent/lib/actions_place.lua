@@ -61,8 +61,7 @@ local function place_single_checked(rec, entity_name, pos, dir, args)
   local char = rec.character
   local surface = char.surface
 
-  local chunk_pos = { x = math.floor(pos.x / 32), y = math.floor(pos.y / 32) }
-  if not char.force.is_chunk_charted(surface, chunk_pos) then
+  if not guards.is_pos_charted(char.force, surface, pos) then
     return nil, "NOT_CHARTED", "target chunk is not charted", nil
   end
   local ok_fresh, stale_info = guards.check_not_stale(surface, pos, args.as_of_tick)

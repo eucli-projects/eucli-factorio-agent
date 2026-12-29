@@ -3,13 +3,14 @@
 
 local util = require("lib.util")
 local proto = require("lib.protocol")
+local guards = require("lib.guards")
 
 local M = {}
 
 local BELT_TYPES = { "transport-belt", "underground-belt", "splitter", "loader", "loader-1x1" }
 
 local function is_pos_charted(force, surface, pos)
-  return force.is_chunk_charted(surface, { x = math.floor(pos.x / 32), y = math.floor(pos.y / 32) })
+  return guards.is_pos_charted(force, surface, pos)
 end
 
 -- Op: trace_belt -------------------------------------------------------------

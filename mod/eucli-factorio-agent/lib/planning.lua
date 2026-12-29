@@ -38,7 +38,7 @@ local function resolve_surface_and_force(req, args)
 end
 
 local function is_pos_charted(force, surface, pos)
-  return force.is_chunk_charted(surface, { x = math.floor(pos.x / 32), y = math.floor(pos.y / 32) })
+  return guards.is_pos_charted(force, surface, pos)
 end
 
 --- Verify entity is unlocked by an enabled non-recycling recipe (Space Age safe).
