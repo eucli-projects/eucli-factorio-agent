@@ -111,15 +111,15 @@ function M.step_walk(rec, walk, tick)
   end
   local radius = walk.radius or 1.2
   if util.distance(char.position, walk.target) <= radius then
-    char.walking_state = { walking = false }
+    char.walking_state = { walking = false, direction = defines.direction.north }
     return "arrived", nil
   end
   if walk.no_path then
-    char.walking_state = { walking = false }
+    char.walking_state = { walking = false, direction = defines.direction.north }
     return "NO_PATH", "pathfinder found no reachable path to target"
   end
   if not walk.path then
-    char.walking_state = { walking = false }
+    char.walking_state = { walking = false, direction = defines.direction.north }
     if not walk.request_id and tick >= (walk.retry_at or 0) then
       M.request_path_for(rec, walk)
     end
@@ -161,7 +161,7 @@ function M.step_walk(rec, walk, tick)
       walk.best_d = nil
       walk.repaths = (walk.repaths or 0) + 1
       if walk.repaths > MAX_REPATHS then
-        char.walking_state = { walking = false }
+        char.walking_state = { walking = false, direction = defines.direction.north }
         return "NO_PATH", "actor became stuck without progress after repath retries"
       end
       walk.path = nil

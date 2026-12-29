@@ -106,16 +106,14 @@ function M.stop_controls(rec)
     return
   end
   local c = rec.character
-  pcall(function() c.walking_state = { walking = false } end)
-  pcall(function() c.mining_state = { mining = false } end)
-  pcall(function() c.selected = nil end)
+  c.walking_state = { walking = false, direction = defines.direction.north }
+  c.mining_state = { mining = false }
+  c.selected = nil
   if c.driving then
-    pcall(function()
-      c.riding_state = {
-        acceleration = defines.riding.acceleration.braking,
-        direction = defines.riding.direction.straight
-      }
-    end)
+    c.riding_state = {
+      acceleration = defines.riding.acceleration.braking,
+      direction = defines.riding.direction.straight
+    }
   end
 end
 

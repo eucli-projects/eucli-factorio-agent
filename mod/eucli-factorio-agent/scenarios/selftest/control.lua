@@ -260,20 +260,35 @@ local function step_estop_verify(st)
     return
   end
   local before_ts = st.beta_task_id and H.rpc({ v = 1, rid = "st-bstat-pre", action = "task_status", args = { task_id = st.beta_task_id } })
-  local running_before = before_ts and before_ts.ok and before_ts.data.status == "running"
+  st.estop_running_before = before_ts and before_ts.ok and before_ts.data.status == "running"
 
   local estop = H.rpc({ v = 1, rid = "st-estop-1", action = "emergency_stop", args = { reason = "selftest-halt" } })
   local after_ts = st.beta_task_id and H.rpc({ v = 1, rid = "st-bstat-post", action = "task_status", args = { task_id = st.beta_task_id } })
   local beta_char = H.find_character_by_unit(game.surfaces[1], st.beta_unit)
-  local halted = after_ts and after_ts.ok and after_ts.data.status == "cancelled"
-    and beta_char and beta_char.walking_state.walking == false
+  st.estop_ok = estop and estop.ok == true
+  st.estop_after_status = after_ts and after_ts.ok and after_ts.data and after_ts.data.status or "missing"
+  st.estop_imm_walk = beta_char and beta_char.walking_state.walking
+  st.estop_beta_pos = beta_char and { x = beta_char.position.x, y = beta_char.position.y } or nil
 
   local blocked = H.rpc({
     v = 1, rid = "st-estop-blocked", actor_id = "alpha", epoch = st.alpha_epoch,
     action = "actor_place", args = { name = "wooden-chest", position = { x = 8.5, y = 4.5 } }
   })
-  local write_refused = blocked and blocked.ok == false and blocked.error
+  st.estop_write_refused = blocked and blocked.ok == false and blocked.error
     and blocked.error.code == "EMERGENCY_STOPPED" and blocked.error.effect == "not_happened"
+
+  st.phase = "estop_hold"
+  st.phase_start_tick = game.tick
+end
+
+local function step_estop_hold(st)
+  if game.tick - st.phase_start_tick < 10 then
+    return
+  end
+  local beta_char = H.find_character_by_unit(game.surfaces[1], st.beta_unit)
+  local hold_walk = beta_char and beta_char.walking_state.walking
+  local drift = (beta_char and st.estop_beta_pos) and H.distance(beta_char.position, st.estop_beta_pos) or 999
+  local halted = (st.estop_after_status == "cancelled") and (hold_walk == false) and (drift < 0.01)
 
   local reset = H.rpc({ v = 1, rid = "st-ereset-1", action = "emergency_reset", args = { reason = "selftest-resume" } })
   local hb = H.rpc({ v = 1, rid = "st-hb-1", actor_id = "alpha", epoch = st.alpha_epoch, action = "heartbeat" })
@@ -281,9 +296,10 @@ local function step_estop_verify(st)
   local resumed_ok = reset and reset.ok and hb and hb.ok and status_r and status_r.ok and status_r.data.epoch == st.alpha_epoch
 
   H.record(st, "negative_emergency_stop_and_reset",
-    running_before and estop and estop.ok and halted and write_refused and resumed_ok,
-    string.format("pre_run=%s halted=%s refused=%s resumed=%s",
-      tostring(running_before), tostring(halted), tostring(write_refused), tostring(resumed_ok)))
+    st.estop_running_before and st.estop_ok and halted and st.estop_write_refused and resumed_ok,
+    string.format("pre_run=%s after=%s imm_walk=%s hold_walk=%s drift=%.3f refused=%s resumed=%s",
+      tostring(st.estop_running_before), tostring(st.estop_after_status), tostring(st.estop_imm_walk),
+      tostring(hold_walk), drift, tostring(st.estop_write_refused), tostring(resumed_ok)))
 
   local esum = H.rpc({ v = 1, rid = "st-esum-1", actor_id = "alpha", action = "events_summary" })
   local epoll = H.rpc({ v = 1, rid = "st-epoll-1", actor_id = "alpha", action = "events_poll", args = { scope = "both", limit = 50 } })
@@ -328,5 +344,7 @@ script.on_event(defines.events.on_tick, function()
     step_estop_start(st)
   elseif st.phase == "estop_verify" then
     step_estop_verify(st)
+  elseif st.phase == "estop_hold" then
+    step_estop_hold(st)
   end
 end)
