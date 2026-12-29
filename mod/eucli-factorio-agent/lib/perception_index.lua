@@ -2,6 +2,7 @@
 -- connectors/clutter/nature/ghosts) and zero-hardcode planet adaptive profile.
 
 local util = require("lib.util")
+local guards = require("lib.guards")
 
 local M = {}
 
@@ -150,7 +151,7 @@ function M.ensure_surface_indexed(surface, force)
   end
   local chunks = {}
   for chunk in surface.get_chunks() do
-    if force.is_chunk_charted(surface, { x = chunk.x, y = chunk.y }) then
+    if guards.is_chunk_charted(force, surface, { x = chunk.x, y = chunk.y }) then
       chunks[#chunks + 1] = { x = chunk.x, y = chunk.y }
     end
   end

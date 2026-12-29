@@ -4,6 +4,7 @@
 
 local util = require("lib.util")
 local proto = require("lib.protocol")
+local guards = require("lib.guards")
 
 local M = {}
 
@@ -28,16 +29,7 @@ local OCCUPANCY_LEGEND = {
 }
 
 local function is_box_charted(force, surface, box)
-  local cx1, cy1 = math.floor(box.left_top.x / 32), math.floor(box.left_top.y / 32)
-  local cx2, cy2 = math.floor(box.right_bottom.x / 32), math.floor(box.right_bottom.y / 32)
-  for cx = cx1, cx2 do
-    for cy = cy1, cy2 do
-      if not force.is_chunk_charted(surface, { x = cx, y = cy }) then
-        return false
-      end
-    end
-  end
-  return true
+  return guards.is_box_charted(force, surface, box)
 end
 
 local function classify_char(ent)

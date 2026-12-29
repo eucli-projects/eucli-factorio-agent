@@ -30,6 +30,7 @@ function M.ensure_storage()
     stopped_tick = nil,
     claims = {},
     dirty_cells = {},
+    actor_charted = {},
     rate = {
       window_start = 0,
       global_count = 0,
@@ -40,6 +41,7 @@ function M.ensure_storage()
   storage.emergency_stopped = storage.guards.emergency_stopped == true
   storage.guards.claims = storage.guards.claims or {}
   storage.guards.dirty_cells = storage.guards.dirty_cells or {}
+  storage.guards.actor_charted = storage.guards.actor_charted or {}
   storage.guards.rate = storage.guards.rate or {
     window_start = 0,
     global_count = 0,
@@ -257,6 +259,89 @@ function M.release_claim(surface_index, claim_id)
   if surf_claims then
     surf_claims[claim_id] = nil
   end
+end
+
+-- Layer 3b: Zero-cheat playerless sight charting SSOT ------------------------
+-- Factorio 2.1's C++ Chart::update() skips forces that have 0 connected players
+-- (e.g. autonomous dedicated headless servers before any human joins), leaving
+-- force.is_chunk_charted() false even after force.chart(). Record only chunks
+-- that are actually generated AND within a living actor's physical sight radius.
+
+function M.record_charted_area(force, surface, area)
+  if not (force and force.valid and surface and surface.valid) then
+    return
+  end
+  local box = util.normalize_box(area)
+  if not box then
+    return
+  end
+  M.ensure_storage()
+  local by_force = storage.guards.actor_charted[force.name]
+  if not by_force then
+    by_force = {}
+    storage.guards.actor_charted[force.name] = by_force
+  end
+  local by_surf = by_force[surface.index]
+  if not by_surf then
+    by_surf = {}
+    by_force[surface.index] = by_surf
+  end
+  local cx1, cy1 = math.floor(box.left_top.x / 32), math.floor(box.left_top.y / 32)
+  local cx2, cy2 = math.floor(box.right_bottom.x / 32), math.floor(box.right_bottom.y / 32)
+  for cx = cx1, cx2 do
+    for cy = cy1, cy2 do
+      if surface.is_chunk_generated({ x = cx, y = cy }) then
+        by_surf[tostring(cx) .. "," .. tostring(cy)] = true
+      end
+    end
+  end
+end
+
+function M.is_chunk_charted(force, surface, chunk_pos)
+  if not (force and force.valid and surface and surface.valid and type(chunk_pos) == "table") then
+    return false
+  end
+  local cx = chunk_pos.x ~= nil and chunk_pos.x or chunk_pos[1]
+  local cy = chunk_pos.y ~= nil and chunk_pos.y or chunk_pos[2]
+  if type(cx) ~= "number" or type(cy) ~= "number" then
+    return false
+  end
+  local cpos = { x = cx, y = cy }
+  if force.is_chunk_charted(surface, cpos) then
+    return true
+  end
+  M.ensure_storage()
+  local by_force = storage.guards.actor_charted[force.name]
+  local by_surf = by_force and by_force[surface.index]
+  if by_surf and by_surf[tostring(cx) .. "," .. tostring(cy)] == true then
+    return surface.is_chunk_generated(cpos)
+  end
+  return false
+end
+
+function M.is_pos_charted(force, surface, pos)
+  local p = util.pos_table(pos)
+  if not p then
+    return false
+  end
+  return M.is_chunk_charted(force, surface, { x = math.floor(p.x / 32), y = math.floor(p.y / 32) })
+end
+
+function M.is_box_charted(force, surface, box)
+  local b = util.normalize_box(box)
+  if not b then
+    return false
+  end
+  local cx1, cy1 = math.floor(b.left_top.x / 32), math.floor(b.left_top.y / 32)
+  local cx2, cy2 = math.floor(b.right_bottom.x / 32), math.floor(b.right_bottom.y / 32)
+  for cx = cx1, cx2 do
+    for cy = cy1, cy2 do
+      if not M.is_chunk_charted(force, surface, { x = cx, y = cy }) then
+        return false
+      end
+    end
+  end
+  return true
 end
 
 -- Layer 4: Base supply zero-theft topology guard -----------------------------

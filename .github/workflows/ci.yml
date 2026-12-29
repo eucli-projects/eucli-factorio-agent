@@ -216,3 +216,21 @@ jobs:
         run: |
           set -euo pipefail
           go -C .dev-tools run ./cmd/verify-factorio-headless --root .. --tier 1 --require
+
+      - name: Run Tier 2 live Factorio 2.1.28 headless server E2E (CLI + MCP stdio + MCP HTTP + RCON truth probe)
+        shell: bash
+        env:
+          EUCLI_FACTORIO_BIN: ${{ runner.temp }}/factorio-headless-2.1.28/bin/x64/factorio
+          EUCLI_FACTORIO_REQUIRE: "1"
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./cmd/verify-factorio-headless --root .. --tier 2 --timeout-sec 300 --require
+
+      - name: Run Tier 3 Factorio 2.1.28 --benchmark steady-state verification
+        shell: bash
+        env:
+          EUCLI_FACTORIO_BIN: ${{ runner.temp }}/factorio-headless-2.1.28/bin/x64/factorio
+          EUCLI_FACTORIO_REQUIRE: "1"
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./cmd/verify-factorio-headless --root .. --tier 3 --benchmark-ticks 3600 --timeout-sec 180 --require

@@ -4,6 +4,7 @@
 
 local util = require("lib.util")
 local proto = require("lib.protocol")
+local guards = require("lib.guards")
 local pindex = require("lib.perception_index")
 local pinspect = require("lib.perception_inspect")
 
@@ -36,7 +37,7 @@ local function resolve_surface_and_force(req, args)
 end
 
 local function is_pos_charted(force, surface, pos)
-  return force.is_chunk_charted(surface, { x = math.floor(pos.x / 32), y = math.floor(pos.y / 32) })
+  return guards.is_pos_charted(force, surface, pos)
 end
 
 -- Action: world_overview -----------------------------------------------------
@@ -86,7 +87,7 @@ function M.handle_world_overview(rid, req)
   local min_cx, max_cx, min_cy, max_cy = nil, nil, nil, nil
   for chunk in surface.get_chunks() do
     local cpos = { x = chunk.x, y = chunk.y }
-    if force.is_chunk_charted(surface, cpos) then
+    if guards.is_chunk_charted(force, surface, cpos) then
       local ok_win = true
       if fcenter and fradius then
         ok_win = util.distance({ x = chunk.x * 32 + 16, y = chunk.y * 32 + 16 }, fcenter) <= fradius + 24
