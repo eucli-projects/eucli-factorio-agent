@@ -79,7 +79,7 @@ function M.handle_world_overview(rid, req)
 
   local cell_size = math.max(16, math.min(128, math.floor(args.cell_size or DEFAULT_CELL_SIZE)))
   local max_cells = math.max(1, math.min(256, math.floor(args.max_cells or 64)))
-  local fcenter = util.pos_table(args.center)
+  local fcenter = util.pos_table(args.center or args.position)
   local fradius = type(args.radius) == "number" and math.max(16, args.radius) or nil
 
   local charted = {}
@@ -304,7 +304,7 @@ function M.handle_world_observe(rid, req)
     return proto.make_err(rid, "INVALID_ARGUMENT", "unknown or invalid force", "not_happened", false)
   end
 
-  local center = util.pos_table(args.center)
+  local center = util.pos_table(args.center or args.position)
     or (rec and rec.character and rec.character.valid and util.pos_table(rec.character.position))
     or { x = 0, y = 0 }
   local radius = math.max(1, math.min(128, type(args.radius) == "number" and args.radius or DEFAULT_OBSERVE_RADIUS))
@@ -313,8 +313,10 @@ function M.handle_world_observe(rid, req)
   local start_idx = math.max(1, math.floor(tonumber(args.cursor) or 1))
 
   local filter = { position = center, radius = radius, limit = sat_limit + 1 }
-  if args.types ~= nil then filter.type = args.types end
-  if args.names ~= nil then filter.name = args.names end
+  local types_filter = args.types ~= nil and args.types or args.type
+  local names_filter = args.names ~= nil and args.names or args.name
+  if types_filter ~= nil then filter.type = types_filter end
+  if names_filter ~= nil then filter.name = names_filter end
   if type(args.entity_force) == "string" and args.entity_force ~= "" and args.entity_force ~= "all" then
     filter.force = args.entity_force
   end

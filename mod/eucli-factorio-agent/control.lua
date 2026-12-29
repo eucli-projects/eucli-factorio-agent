@@ -41,6 +41,31 @@ local IDEMPOTENT_ACTIONS = {
   emergency_stop = true, emergency_reset = true
 }
 
+local MUTATING_PLAN_OPS = {
+  place_ghosts = true,
+  remove_ghosts = true,
+  mark_deconstruction = true,
+  annotate = true
+}
+
+local function is_idempotent_action(action, args)
+  if IDEMPOTENT_ACTIONS[action] then
+    return true
+  end
+  if action == "blueprint_plan" then
+    local op = type(args.op) == "string" and args.op or ""
+    if op == "place_ghosts" and args.dry_run == true then
+      return false
+    end
+    return MUTATING_PLAN_OPS[op] == true
+  end
+  if action == "world_annotate" then
+    local op = (args.clear == true) and "clear" or (type(args.op) == "string" and args.op or "add")
+    return op ~= "list"
+  end
+  return false
+end
+
 local function ensure_all_storage(rebuild_triggers)
   proto.ensure_storage()
   events.ensure_storage()
@@ -102,7 +127,7 @@ local function dispatch_request(req, caller_key)
   end
 
   local p_hash = nil
-  if IDEMPOTENT_ACTIONS[action] then
+  if is_idempotent_action(action, args) then
     p_hash = proto.payload_hash(req)
     local cached, clash_err = proto.idempotency_lookup(rid, p_hash)
     if clash_err then return clash_err end

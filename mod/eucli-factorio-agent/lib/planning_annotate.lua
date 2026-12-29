@@ -70,6 +70,11 @@ function M.handle_world_annotate(rid, req, resolve_sf_fn)
   M.ensure_storage()
   local args = type(req.args) == "table" and req.args or {}
   local op = type(args.op) == "string" and args.op or "add"
+  if args.clear == true then
+    op = "clear"
+  elseif op == "annotate" then
+    op = "add"
+  end
   local by_tag = storage.annotations.by_tag
 
   if op == "clear" then

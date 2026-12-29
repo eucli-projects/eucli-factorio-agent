@@ -112,8 +112,9 @@ local function handle_place_ghosts(rid, surface, force, args)
   if type(args.as_of_tick) ~= "number" then
     return proto.make_err(rid, "INVALID_ARGUMENT", "place_ghosts requires numeric as_of_tick for optimistic concurrency lock", "not_happened", false)
   end
-  if type(args.entities) ~= "table" or #args.entities < 1 or #args.entities > MAX_PLAN_GHOSTS then
-    return proto.make_err(rid, "INVALID_ARGUMENT", "place_ghosts requires 1.." .. tostring(MAX_PLAN_GHOSTS) .. " entities", "not_happened", false)
+  local raw_entities = type(args.entities) == "table" and args.entities or args.ghosts
+  if type(raw_entities) ~= "table" or #raw_entities < 1 or #raw_entities > MAX_PLAN_GHOSTS then
+    return proto.make_err(rid, "INVALID_ARGUMENT", "place_ghosts requires 1.." .. tostring(MAX_PLAN_GHOSTS) .. " entities/ghosts", "not_happened", false)
   end
 
   local plan_id = (type(args.plan_id) == "string" and args.plan_id ~= "" and args.plan_id) or nil
@@ -123,8 +124,8 @@ local function handle_place_ghosts(rid, surface, force, args)
   end
 
   local desired, desired_keys, unlocked_cache = {}, {}, {}
-  for i = 1, #args.entities do
-    local spec = args.entities[i]
+  for i = 1, #raw_entities do
+    local spec = raw_entities[i]
     if type(spec) ~= "table" or type(spec.name) ~= "string" or not prototypes.entity[spec.name] then
       return proto.make_err(rid, "INVALID_ARGUMENT", "invalid entity prototype at index " .. tostring(i), "not_happened", false)
     end
@@ -420,6 +421,7 @@ function M.handle_blueprint_plan(rid, req)
   elseif op == "find_buildable" then return occupancy.handle_find_buildable(rid, surface, force, args)
   elseif op == "trace_belt" then return topology.handle_trace_belt(rid, surface, force, args)
   elseif op == "check_train_stop" then return topology.handle_check_train_stop(rid, surface, force, args)
+  elseif op == "annotate" then return annotate.handle_world_annotate(rid, req, resolve_surface_and_force)
   end
   return proto.make_err(rid, "INVALID_ARGUMENT", "unsupported blueprint_plan op: " .. tostring(op), "not_happened", false)
 end

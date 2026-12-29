@@ -255,7 +255,7 @@ function M.find_entity_for_inspect(surface, rec, args)
     local hints = {}
     local idx_pos = pindex.lookup_indexed_position(surface.index, uid)
     if idx_pos then hints[#hints + 1] = { pos = idx_pos, r = 4 } end
-    local arg_pos = util.pos_table(args.position)
+    local arg_pos = util.pos_table(args.position or args.center)
     if arg_pos then hints[#hints + 1] = { pos = arg_pos, r = 16 } end
     if rec and rec.character and rec.character.valid and rec.character.surface == surface then
       hints[#hints + 1] = { pos = rec.character.position, r = 64 }
@@ -269,7 +269,7 @@ function M.find_entity_for_inspect(surface, rec, args)
     end
     return nil
   end
-  local pos = util.pos_table(args.position)
+  local pos = util.pos_table(args.position or args.center)
   if not pos then return nil end
   local filter = { position = pos, radius = math.max(0.5, math.min(4, args.radius or 1.5)) }
   if type(args.name) == "string" and args.name ~= "" then filter.name = args.name end

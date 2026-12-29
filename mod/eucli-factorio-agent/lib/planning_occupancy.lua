@@ -201,10 +201,19 @@ end
 
 function M.handle_find_buildable(rid, surface, force, args)
   local center = util.pos_table(args.center or args.position) or { x = 0, y = 0 }
-  local entity_name = type(args.entity_name) == "string" and args.entity_name ~= "" and args.entity_name or nil
+  local entity_name = (type(args.entity_name) == "string" and args.entity_name ~= "" and args.entity_name)
+    or (type(args.name) == "string" and args.name ~= "" and args.name)
+    or nil
   local dir = util.parse_direction(args.direction) or defines.direction.north
-  local w = math.max(1, math.min(32, math.floor(args.width or 4)))
-  local h = math.max(1, math.min(32, math.floor(args.height or 4)))
+  local size_w, size_h = nil, nil
+  if type(args.size) == "number" then
+    size_w, size_h = args.size, args.size
+  elseif type(args.size) == "table" then
+    size_w = args.size.width or args.size.w or args.size.x or args.size[1]
+    size_h = args.size.height or args.size.h or args.size.y or args.size[2]
+  end
+  local w = math.max(1, math.min(32, math.floor(args.width or size_w or 4)))
+  local h = math.max(1, math.min(32, math.floor(args.height or size_h or 4)))
   if entity_name then
     local ep = prototypes.entity[entity_name]
     if not ep then

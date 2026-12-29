@@ -188,7 +188,7 @@ function M.handle_submit(rid, req, rec)
     if type(args.expected_revision) ~= "number" or math.floor(args.expected_revision) ~= slot.revision then
       return proto.make_err(
         rid,
-        "REVISION_CONFLICT",
+        "VERSION_CONFLICT",
         "queue expected_revision mismatch for actor " .. rec.actor_id,
         "not_happened",
         true,

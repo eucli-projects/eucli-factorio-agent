@@ -78,10 +78,11 @@ local function run_observe_test(st, surface, force)
 
   local proj = H.rpc({
     v = 1, rid = "st2-obs-proj", action = "world_observe",
-    args = { center = { x = -18.5, y = -16.5 }, radius = 10, names = { "wooden-chest" }, fields = { "unit_number", "position" } }
+    args = { position = { x = -18.5, y = -16.5 }, radius = 10, type = "container", name = "wooden-chest", fields = { "unit_number", "position" } }
   })
   local sample = proj and proj.ok and proj.data and proj.data.entities and proj.data.entities[1]
-  local proj_ok = sample ~= nil and sample.unit_number ~= nil and sample.position ~= nil and sample.name == nil and sample.type == nil
+  local proj_ok = sample ~= nil and proj.data.total_matched == 12
+    and sample.unit_number ~= nil and sample.position ~= nil and sample.name == nil and sample.type == nil
   local final_ok = last_resp and last_resp.data.selection_complete == true and last_resp.data.truncated == false
     and type(last_resp.data.as_of_tick) == "number"
 
@@ -157,11 +158,25 @@ local function run_planning_ghosts_test(st, surface, force)
     v = 1, rid = "st2-pl-p1", action = "blueprint_plan",
     args = {
       op = "place_ghosts", plan_id = "plan-s2", as_of_tick = game.tick,
-      entities = {
+      ghosts = {
         { name = "transport-belt", position = { x = -18.5, y = 12.5 }, direction = "east" },
         { name = "transport-belt", position = { x = -17.5, y = 12.5 }, direction = "east" }
       }
     }
+  })
+  local p1_replay = H.rpc({
+    v = 1, rid = "st2-pl-p1", action = "blueprint_plan",
+    args = {
+      op = "place_ghosts", plan_id = "plan-s2", as_of_tick = game.tick,
+      ghosts = {
+        { name = "transport-belt", position = { x = -18.5, y = 12.5 }, direction = "east" },
+        { name = "transport-belt", position = { x = -17.5, y = 12.5 }, direction = "east" }
+      }
+    }
+  })
+  local p1_clash = H.rpc({
+    v = 1, rid = "st2-pl-p1", action = "blueprint_plan",
+    args = { op = "place_ghosts", plan_id = "plan-s2", as_of_tick = game.tick, ghosts = { { name = "wooden-chest", position = { x = -18.5, y = 12.5 } } } }
   })
   local p2 = H.rpc({
     v = 1, rid = "st2-pl-p2", action = "blueprint_plan",
@@ -174,6 +189,8 @@ local function run_planning_ghosts_test(st, surface, force)
     }
   })
   local diff_ok = p1 and p1.ok and p1.data.placed_count == 2
+    and p1_replay and p1_replay.ok and p1_replay.data.placed_count == 2
+    and p1_clash and p1_clash.ok == false and p1_clash.error and p1_clash.error.code == "IDEMPOTENCY_CLASH"
     and p2 and p2.ok and p2.data.kept_count == 1 and p2.data.removed_count == 1 and p2.data.placed_count == 1
     and bystander and bystander.valid
 
@@ -245,11 +262,11 @@ local function run_advisors_and_decon_test(st, surface, force)
   if stop and stop.valid then stop.destroy() end
   if pump and pump.valid then pump.destroy() end
 
-  -- 4) find_buildable strictly read-only
+  -- 4) find_buildable strictly read-only (also tests size fallback)
   local before_cnt = surface.count_entities_filtered({ position = { x = -24, y = 2 }, radius = 14 })
-  local fb = H.rpc({ v = 1, rid = "st2-adv-fb", action = "blueprint_plan", args = { op = "find_buildable", center = { x = -24, y = 2 }, width = 4, height = 4, max_radius = 12 } })
+  local fb = H.rpc({ v = 1, rid = "st2-adv-fb", action = "blueprint_plan", args = { op = "find_buildable", center = { x = -24, y = 2 }, size = 4, max_radius = 12 } })
   local after_cnt = surface.count_entities_filtered({ position = { x = -24, y = 2 }, radius = 14 })
-  local fb_ok = fb and fb.ok and (fb.data.count or 0) >= 1 and before_cnt == after_cnt
+  local fb_ok = fb and fb.ok and (fb.data.count or 0) >= 1 and fb.data.width == 4 and fb.data.height == 4 and before_cnt == after_cnt
 
   -- 5) mark_deconstruction natural-only whitelist
   local tree_name = "tree-01"
@@ -275,10 +292,10 @@ local function run_advisors_and_decon_test(st, surface, force)
   })
   local a2 = H.rpc({
     v = 1, rid = "st2-ann-2", action = "world_annotate",
-    args = { op = "add", tag = "tag-b", shape = "rectangle", area = { left_top = { x = -26, y = -6 }, right_bottom = { x = -22, y = -3 } }, text = "bus zone", color = "cyan", ttl_ticks = 600 }
+    args = { op = "annotate", tag = "tag-b", shape = "rectangle", area = { left_top = { x = -26, y = -6 }, right_bottom = { x = -22, y = -3 } }, text = "bus zone", color = "cyan", ttl_ticks = 600 }
   })
   local al1 = H.rpc({ v = 1, rid = "st2-ann-l1", action = "world_annotate", args = { op = "list" } })
-  local ac1 = H.rpc({ v = 1, rid = "st2-ann-c1", action = "world_annotate", args = { op = "clear", tag = "tag-a" } })
+  local ac1 = H.rpc({ v = 1, rid = "st2-ann-c1", action = "world_annotate", args = { op = "annotate", clear = true, tag = "tag-a" } })
   local al2 = H.rpc({ v = 1, rid = "st2-ann-l2", action = "world_annotate", args = { op = "list" } })
   local ac2 = H.rpc({ v = 1, rid = "st2-ann-c2", action = "world_annotate", args = { op = "clear", tag = "tag-b" } })
   local ann_ok = a1 and a1.ok and a1.data.entity_mounted == true and a1.data.count == 2
@@ -322,7 +339,7 @@ function M.run_sync_and_start_queue(st)
     action = "queue_submit", args = { expected_revision = 99, steps = { { action = "wait_ticks", args = { ticks = 2 } } } }
   })
   st.q_clash_ok = q_clash and q_clash.ok == false and q_clash.error
-    and q_clash.error.code == "REVISION_CONFLICT" and q_clash.error.effect == "not_happened"
+    and q_clash.error.code == "VERSION_CONFLICT" and q_clash.error.effect == "not_happened"
 
   local q_sub = H.rpc({
     v = 1, rid = "st2-q-sub", actor_id = "alpha", epoch = st.alpha_epoch,
