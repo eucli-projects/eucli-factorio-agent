@@ -1,127 +1,406 @@
 -- eucli-factorio-agent: passive multi-character zero-cheat Factorio 2.1 + Space Age mod.
--- Foundation skeleton (Stage 0): generational GC, /efa custom command, remote interface,
--- framed EUCLI_RPC:<rid>:<json> responses, and zero-cheat invariants.
+-- Slim top-level router, staggered tick scheduler with per-tick deterministic budget,
+-- engine-side filtered events, /efa & /ai-stop & /ai-reset commands, and remote interface.
 
 pcall(collectgarbage, "generational")
 
-local PROTOCOL_VERSION = 1
-local MOD_VERSION = "0.1.0"
-local RESPONSE_PREFIX = "EUCLI_RPC:"
+local util = require("lib.util")
+local proto = require("lib.protocol")
+local events = require("lib.events")
+local guards = require("lib.guards")
+local craft_tracker = require("lib.craft_tracker")
+local agents = require("lib.agents")
+local actions = require("lib.actions")
+local move = require("lib.actions_move")
 
-local function ensure_storage()
-  storage.protocol_version = PROTOCOL_VERSION
-  storage.agents = storage.agents or {}
-  storage.emergency_stopped = storage.emergency_stopped or false
+local TICK_BUDGET_UNITS = 24
+local GC_PERIOD_TICKS = 600
+
+-- Actions blocked while emergency_stop is active.
+local WRITE_ACTIONS = {
+  actor_claim = true,
+  actor_release = true,
+  actor_move = true,
+  actor_mine = true,
+  actor_craft = true,
+  actor_place = true,
+  actor_transfer = true,
+  actor_configure = true,
+  actor_construct = true,
+  actor_repair = true,
+  actor_vehicle = true,
+  space_travel = true,
+  task_cancel = true
+}
+
+-- Actions requiring actor_id + monotonic epoch lease validation.
+local LEASED_ACTIONS = {
+  actor_move = true,
+  actor_mine = true,
+  actor_craft = true,
+  actor_place = true,
+  actor_transfer = true,
+  actor_configure = true,
+  actor_construct = true,
+  actor_repair = true,
+  actor_vehicle = true,
+  space_travel = true
+}
+
+-- Actions eligible for rid idempotency caching.
+local IDEMPOTENT_ACTIONS = {
+  actor_claim = true,
+  actor_release = true,
+  actor_move = true,
+  actor_mine = true,
+  actor_craft = true,
+  actor_place = true,
+  actor_transfer = true,
+  actor_configure = true,
+  actor_construct = true,
+  actor_repair = true,
+  actor_vehicle = true,
+  space_travel = true,
+  task_cancel = true,
+  emergency_stop = true,
+  emergency_reset = true
+}
+
+local function ensure_all_storage(rebuild_triggers)
+  proto.ensure_storage()
+  events.ensure_storage()
+  guards.ensure_storage()
+  craft_tracker.ensure_storage(rebuild_triggers == true)
+  agents.ensure_storage()
+  actions.ensure_storage()
+  storage.tick_budget = storage.tick_budget or TICK_BUDGET_UNITS
+  storage.decision_turn = storage.decision_turn or 0
+  storage.error_log = storage.error_log or {}
 end
 
-local function make_ok(rid, data)
-  return {
-    v = PROTOCOL_VERSION,
-    rid = rid or "",
-    ok = true,
+local function record_internal_error(where, err_msg)
+  local log_ring = storage.error_log
+  if not log_ring then
+    return
+  end
+  log_ring[#log_ring + 1] = {
     tick = game and game.tick or 0,
-    data = data or {}
+    where = where,
+    message = tostring(err_msg)
   }
+  while #log_ring > 64 do
+    table.remove(log_ring, 1)
+  end
 end
 
-local function make_err(rid, code, message, effect, retriable, details, hint)
-  return {
-    v = PROTOCOL_VERSION,
-    rid = rid or "",
-    ok = false,
-    tick = game and game.tick or 0,
-    error = {
-      code = code,
-      message = message,
-      effect = effect or "not_happened",
-      retriable = retriable == true,
-      details = details,
-      hint = hint
-    }
-  }
+local function stop_all_actors(reason)
+  local stopped = {}
+  local ids = util.sorted_keys(storage.agents)
+  for i = 1, #ids do
+    local rec = storage.agents[ids[i]]
+    actions.cancel_active_task(rec, reason)
+    agents.stop_controls(rec)
+    agents.cancel_crafting_queue(rec)
+    stopped[#stopped + 1] = rec.actor_id
+  end
+  return stopped
 end
 
-local function frame_response(resp)
-  local rid = resp.rid or ""
-  return RESPONSE_PREFIX .. rid .. ":" .. helpers.table_to_json(resp)
-end
-
-local function dispatch_request(req)
-  ensure_storage()
+local function dispatch_request(req, caller_key)
+  ensure_all_storage(false)
   if type(req) ~= "table" then
-    return make_err("", "INVALID_ARGUMENT", "request payload must decode to a JSON object", "not_happened", false)
+    return proto.make_err("", "INVALID_ARGUMENT", "request payload must decode to a JSON object", "not_happened", false)
   end
   local rid = type(req.rid) == "string" and req.rid or ""
   if rid == "" then
-    return make_err("", "INVALID_ARGUMENT", "request rid must be a non-empty string", "not_happened", false)
+    return proto.make_err("", "INVALID_ARGUMENT", "request rid must be a non-empty string", "not_happened", false)
   end
   local action = type(req.action) == "string" and req.action or ""
+  if action == "" then
+    return proto.make_err(rid, "INVALID_ARGUMENT", "request action must be a non-empty string", "not_happened", false)
+  end
+
+  local args = type(req.args) == "table" and req.args or {}
+  local actor_id = (type(req.actor_id) == "string" and req.actor_id ~= "" and req.actor_id)
+    or (type(args.actor_id) == "string" and args.actor_id ~= "" and args.actor_id)
+    or nil
+
+  if caller_key ~= "remote" then
+    local rl_err = guards.check_rate_limit(caller_key, actor_id, rid)
+    if rl_err then
+      return rl_err
+    end
+  end
+
+  -- Idempotency check (same rid + same payload => cached response; same rid + different payload => IDEMPOTENCY_CLASH).
+  local p_hash = nil
+  if IDEMPOTENT_ACTIONS[action] then
+    p_hash = proto.payload_hash(req)
+    local cached, clash_err = proto.idempotency_lookup(rid, p_hash)
+    if clash_err then
+      return clash_err
+    end
+    if cached then
+      return cached
+    end
+  end
+
+  local resp
   if action == "ping" then
-    return make_ok(rid, {
+    resp = proto.make_ok(rid, {
       pong = true,
-      mod_version = MOD_VERSION,
-      protocol_version = PROTOCOL_VERSION,
+      mod_version = proto.MOD_VERSION,
+      protocol_version = proto.PROTOCOL_VERSION,
       space_age = script.active_mods["space-age"] ~= nil,
-      emergency_stopped = storage.emergency_stopped == true
+      emergency_stopped = guards.is_stopped()
     })
   elseif action == "version" then
-    return make_ok(rid, {
-      mod_version = MOD_VERSION,
-      protocol_version = PROTOCOL_VERSION,
+    resp = proto.make_ok(rid, {
+      mod_version = proto.MOD_VERSION,
+      protocol_version = proto.PROTOCOL_VERSION,
       active_mods = script.active_mods
     })
+  elseif action == "chunk_put" then
+    resp = proto.handle_chunk_put(rid, args)
+  elseif action == "chunk_commit" then
+    resp = proto.handle_chunk_commit(rid, args, function(inner_req)
+      return dispatch_request(inner_req, caller_key)
+    end)
+  elseif action == "chunk_get" then
+    resp = proto.handle_chunk_get(rid, args)
+  elseif action == "events_summary" then
+    resp = proto.make_ok(rid, events.summary(actor_id, args))
+  elseif action == "events_poll" then
+    resp = proto.make_ok(rid, events.poll(actor_id, args))
+  elseif action == "emergency_stop" then
+    resp = proto.make_ok(rid, guards.emergency_stop(args.reason, stop_all_actors))
+  elseif action == "emergency_reset" then
+    resp = proto.make_ok(rid, guards.emergency_reset(args.reason))
+  elseif action == "actor_list" then
+    resp = agents.handle_list(rid)
+  elseif action == "actor_status" then
+    resp = agents.handle_status(rid, req)
+  elseif action == "heartbeat" then
+    resp = agents.handle_heartbeat(rid, req)
+  elseif action == "task_status" then
+    resp = actions.handle_task_status(rid, req)
+  else
+    -- Write actions require emergency stop clearance.
+    if WRITE_ACTIONS[action] then
+      local stop_err = guards.check_not_stopped(rid)
+      if stop_err then
+        return stop_err
+      end
+    end
+
+    if action == "actor_claim" then
+      resp = agents.handle_claim(rid, req)
+    elseif action == "actor_release" then
+      resp = agents.handle_release(rid, req, actions.cancel_active_task)
+    elseif action == "task_cancel" then
+      resp = actions.handle_task_cancel(rid, req)
+    elseif LEASED_ACTIONS[action] then
+      local epoch = type(req.epoch) == "number" and req.epoch or args.epoch
+      local rec, lease_err = agents.require_lease(rid, actor_id, epoch)
+      if lease_err then
+        resp = lease_err
+      else
+        resp = actions.dispatch_action(rid, req, rec)
+      end
+    else
+      resp = proto.make_err(rid, "UNKNOWN_ACTION", "unknown action: " .. action, "not_happened", false)
+    end
   end
-  return make_err(rid, "UNKNOWN_ACTION", "unknown action: " .. action, "not_happened", false)
+
+  if p_hash and resp then
+    proto.idempotency_store(rid, p_hash, resp)
+  end
+  return resp
 end
 
-local function dispatch_json(raw_json)
+local function dispatch_json(raw_json, caller_key)
   if type(raw_json) ~= "string" or raw_json == "" then
-    return frame_response(make_err("", "INVALID_ARGUMENT", "missing JSON payload", "not_happened", false))
+    return proto.frame_response(proto.make_err("", "INVALID_ARGUMENT", "missing JSON payload", "not_happened", false))
   end
-  local ok_parse, req = pcall(helpers.json_to_table, raw_json)
-  if not ok_parse or type(req) ~= "table" then
-    return frame_response(make_err("", "INVALID_ARGUMENT", "invalid JSON payload", "not_happened", false))
+  local req, parse_err = util.safe_json_decode(raw_json)
+  if type(req) ~= "table" then
+    return proto.frame_response(proto.make_err("", "INVALID_ARGUMENT", "invalid JSON payload: " .. tostring(parse_err), "not_happened", false))
   end
-  local ok_exec, resp = pcall(dispatch_request, req)
+  local ok_exec, resp = pcall(dispatch_request, req, caller_key)
   if not ok_exec then
+    record_internal_error("dispatch", resp)
     local rid = type(req.rid) == "string" and req.rid or ""
-    return frame_response(make_err(rid, "INTERNAL_ERROR", tostring(resp), "unknown", false))
+    return proto.frame_response(proto.make_err(rid, "INTERNAL_ERROR", tostring(resp), "unknown", false))
   end
-  return frame_response(resp)
+  local act = type(req.action) == "string" and req.action or ""
+  if act ~= "chunk_get" and act ~= "chunk_put" then
+    local req_args = type(req.args) == "table" and req.args or nil
+    local force_chunk = req_args ~= nil and req_args.chunk_response == true and act ~= "chunk_commit"
+    resp = proto.maybe_chunk_response(resp, force_chunk, req_args and req_args.chunk_size)
+  end
+  return proto.frame_response(resp)
 end
+
+-- Lifecycle & tick scheduler -------------------------------------------------
 
 script.on_init(function()
-  ensure_storage()
+  ensure_all_storage(true)
 end)
 
 script.on_configuration_changed(function()
-  ensure_storage()
+  ensure_all_storage(true)
 end)
 
-commands.add_command("efa", "Eucli Factorio Agent structured JSON-RPC entrypoint (RCON/Admin only)", function(cmd)
-  if cmd.player_index ~= nil then
-    local p = game.get_player(cmd.player_index)
-    if p == nil or not p.admin then
-      local denied = frame_response(make_err("", "UNAUTHORIZED", "non-admin players cannot invoke /efa", "not_happened", false))
-      if p ~= nil then
-        p.print(denied)
+script.on_event(defines.events.on_tick, function(event)
+  local tick = event.tick
+  if tick % GC_PERIOD_TICKS == 0 then
+    pcall(proto.gc_chunks, tick)
+    pcall(events.gc, tick)
+  end
+  -- Zero idle overhead fast-path when no actors are registered.
+  local agent_map = storage.agents
+  if not agent_map or next(agent_map) == nil then
+    return
+  end
+
+  local ids = util.sorted_keys(agent_map)
+  local count = #ids
+  if count == 0 then
+    return
+  end
+  storage.tick_budget = TICK_BUDGET_UNITS
+  local start_idx = (storage.decision_turn or 0) % count
+  storage.decision_turn = (start_idx + 1) % count
+
+  for offset = 0, count - 1 do
+    if storage.tick_budget <= 0 then
+      break
+    end
+    local idx = ((start_idx + offset) % count) + 1
+    local rec = agent_map[ids[idx]]
+    if rec then
+      local ok_ag, err_ag = pcall(agents.tick_actor, rec, tick, actions.cancel_active_task)
+      if not ok_ag then
+        record_internal_error("agents.tick:" .. tostring(rec.actor_id), err_ag)
       end
-      return
+      if rec.active_task and not guards.is_stopped() then
+        storage.tick_budget = storage.tick_budget - 1
+        local ok_ac, err_ac = pcall(actions.tick_actor, rec, tick)
+        if not ok_ac then
+          record_internal_error("actions.tick:" .. tostring(rec.actor_id), err_ac)
+          pcall(actions.finish_task, rec, "failed", nil, {
+            code = "INTERNAL_ERROR",
+            message = tostring(err_ac),
+            effect = "unknown",
+            retriable = false
+          })
+        end
+      end
     end
   end
-  local out = dispatch_json(cmd.parameter or "")
+end)
+
+-- Engine-side filtered events ------------------------------------------------
+
+script.on_event(defines.events.on_script_path_request_finished, function(event)
+  local ok, err = pcall(move.on_path_finished, event)
+  if not ok then
+    record_internal_error("on_script_path_request_finished", err)
+  end
+end)
+
+script.on_event(
+  defines.events.on_entity_damaged,
+  function(event)
+    pcall(events.record_damage, event.entity, event.final_damage_amount, event.cause)
+  end,
+  { { filter = "final-damage-amount", comparison = ">", value = 0 } }
+)
+
+local function on_world_mutated(event)
+  local ent = event.entity or event.created_entity
+  if ent and ent.valid then
+    pcall(guards.mark_dirty, ent.surface, ent.bounding_box)
+  end
+end
+
+local MUTATION_EVENTS = {
+  defines.events.on_built_entity,
+  defines.events.on_robot_built_entity,
+  defines.events.script_raised_built,
+  defines.events.script_raised_revive,
+  defines.events.on_player_mined_entity,
+  defines.events.on_robot_mined_entity,
+  defines.events.on_entity_died,
+  defines.events.on_player_rotated_entity,
+  defines.events.on_space_platform_built_entity,
+  defines.events.on_space_platform_mined_entity
+}
+for i = 1, #MUTATION_EVENTS do
+  if MUTATION_EVENTS[i] ~= nil then
+    script.on_event(MUTATION_EVENTS[i], on_world_mutated)
+  end
+end
+
+script.on_event(defines.events.on_research_finished, function(event)
+  local tech = event.research
+  if tech and tech.valid then
+    pcall(events.push_global, tech.force.name, "research_finished", { technology = tech.name })
+  end
+end)
+
+-- Commands & remote interface ------------------------------------------------
+
+commands.add_command("efa", "Eucli Factorio Agent JSON-RPC entrypoint (RCON/Admin only)", function(cmd)
+  local ok_auth, caller_key = guards.check_command_auth(cmd)
+  if not ok_auth then
+    local denied = proto.frame_response(proto.make_err("", "UNAUTHORIZED", "non-admin players cannot invoke /efa", "not_happened", false))
+    local p = cmd.player_index and game.get_player(cmd.player_index)
+    if p then p.print(denied) end
+    return
+  end
+  local out = dispatch_json(cmd.parameter or "", caller_key)
   if rcon and cmd.player_index == nil then
     rcon.print(out)
   elseif cmd.player_index ~= nil then
     local p = game.get_player(cmd.player_index)
-    if p ~= nil then
-      p.print(out)
-    end
+    if p then p.print(out) end
+  end
+end)
+
+commands.add_command("ai-stop", "Emergency stop all Eucli Factorio Agent actors", function(cmd)
+  ensure_all_storage(false)
+  local who = cmd.player_index and ("player:" .. tostring(cmd.player_index)) or "rcon"
+  local res = guards.emergency_stop("command /ai-stop by " .. who, stop_all_actors)
+  local msg = "[eucli-factorio-agent] EMERGENCY STOP activated (" .. tostring(#res.stopped_actors) .. " actors halted)"
+  if rcon and cmd.player_index == nil then
+    rcon.print(msg)
+  elseif cmd.player_index ~= nil then
+    local p = game.get_player(cmd.player_index)
+    if p then p.print(msg) end
+  end
+end)
+
+commands.add_command("ai-reset", "Reset emergency stop (RCON/Admin only)", function(cmd)
+  local ok_auth = guards.check_command_auth(cmd)
+  if not ok_auth then
+    local p = cmd.player_index and game.get_player(cmd.player_index)
+    if p then p.print("[eucli-factorio-agent] UNAUTHORIZED: only admins can run /ai-reset") end
+    return
+  end
+  ensure_all_storage(false)
+  guards.emergency_reset("command /ai-reset")
+  local msg = "[eucli-factorio-agent] emergency stop cleared"
+  if rcon and cmd.player_index == nil then
+    rcon.print(msg)
+  elseif cmd.player_index ~= nil then
+    local p = game.get_player(cmd.player_index)
+    if p then p.print(msg) end
   end
 end)
 
 remote.add_interface("eucli_factorio_agent", {
   dispatch = function(raw_json)
-    return dispatch_json(raw_json)
+    return dispatch_json(raw_json, "remote")
   end
 })
