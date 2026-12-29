@@ -1,0 +1,22 @@
+{
+  "id": "eucli-factorio-agent",
+  "name": "efactorio",
+  "description": "Factorio 2.1 + Space Age passive multi-character zero-cheat mod and standalone Go CLI/MCP bridge",
+  "versionSource": "version.json",
+  "package": {
+    "windowsExecutable": "efactorio.exe",
+    "linuxExecutable": "efactorio",
+    "include": [
+      "README.md",
+      "docs/README.md",
+      "docs/overview.md",
+      "docs/usage.md",
+      "docs/protocol.md",
+      "docs/development.md",
+      "docs/testing.md"
+    ]
+  },
+  "verify": {
+    "versionArgs": ["--version"]
+  }
+}

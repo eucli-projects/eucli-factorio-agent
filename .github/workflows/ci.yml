@@ -1,0 +1,218 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '!**/*.md'
+      - 'docs/*.md'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '!**/*.md'
+      - 'docs/*.md'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout (full history for secret scan & doc anchors)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          install-only: true
+
+      - name: Install verified gitleaks (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          curl -fsSL "${base}/${archive}" -o "${tmp_dir}/${archive}"
+          curl -fsSL "${base}/gitleaks_${GITLEAKS_VERSION}_checksums.txt" -o "${tmp_dir}/checksums.txt"
+          expected="$(awk -v f="${archive}" '{gsub(/^\*/, "", $2); if ($2 == f) {print $1; exit}}' "${tmp_dir}/checksums.txt")"
+          test -n "$expected"
+          actual="$(sha256sum "${tmp_dir}/${archive}" | awk '{print $1}')"
+          test "$expected" = "$actual"
+          bin_dir="${RUNNER_TEMP}/gitleaks-bin"
+          mkdir -p "$bin_dir"
+          tar -xzf "${tmp_dir}/${archive}" -C "$bin_dir" gitleaks
+          chmod 0755 "${bin_dir}/gitleaks"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Install verified gitleaks (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = Join-Path $env:RUNNER_TEMP "gitleaks-install"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $ver = $env:GITLEAKS_VERSION
+          $archive = "gitleaks_${ver}_windows_x64.zip"
+          $base = "https://github.com/gitleaks/gitleaks/releases/download/v${ver}"
+          Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
+          Invoke-WebRequest -Uri "$base/gitleaks_${ver}_checksums.txt" -OutFile (Join-Path $tmp "checksums.txt")
+          $line = Get-Content (Join-Path $tmp "checksums.txt") | Where-Object { $_ -match "\s+\*?$archive$" } | Select-Object -First 1
+          if (-not $line) { throw "Missing checksum for $archive" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $tmp $archive)).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Checksum mismatch for $archive" }
+          Expand-Archive -Path (Join-Path $tmp $archive) -DestinationPath $tmp -Force
+          $binDir = Join-Path $env:RUNNER_TEMP "gitleaks-bin"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          Copy-Item -Path (Join-Path $tmp "gitleaks.exe") -Destination (Join-Path $binDir "gitleaks.exe") -Force
+          $binDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Install verified edm (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf "$tmp_dir"' EXIT
+          base="https://github.com/eucli-projects/eucli-doc-manager/releases/latest/download"
+          asset="edm-linux-x86_64"
+          curl -fsSL "${base}/SHA256SUMS.txt" -o "${tmp_dir}/SHA256SUMS.txt"
+          expected="$(awk -v f="${asset}" '{gsub(/^\*/, "", $2); if ($2 == f) {print $1; exit}}' "${tmp_dir}/SHA256SUMS.txt")"
+          test -n "$expected"
+          curl -fsSL "${base}/${asset}" -o "${tmp_dir}/${asset}"
+          actual="$(sha256sum "${tmp_dir}/${asset}" | awk '{print $1}')"
+          test "$expected" = "$actual"
+          bin_dir="${RUNNER_TEMP}/edm-bin"
+          mkdir -p "$bin_dir"
+          install -m 0755 "${tmp_dir}/${asset}" "${bin_dir}/edm"
+          echo "$bin_dir" >> "$GITHUB_PATH"
+
+      - name: Install verified edm (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tmp = Join-Path $env:RUNNER_TEMP "edm-install"
+          New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+          $base = "https://github.com/eucli-projects/eucli-doc-manager/releases/latest/download"
+          $asset = "edm.exe"
+          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile (Join-Path $tmp "SHA256SUMS.txt")
+          $line = Get-Content (Join-Path $tmp "SHA256SUMS.txt") | Where-Object { $_ -match "\s+\*?$asset$" } | Select-Object -First 1
+          if (-not $line) { throw "Missing $asset in SHA256SUMS.txt" }
+          $expected = ($line -split '\s+')[0].ToLowerInvariant()
+          $outPath = Join-Path $tmp $asset
+          Invoke-WebRequest -Uri "$base/$asset" -OutFile $outPath
+          $actual = (Get-FileHash -Algorithm SHA256 -Path $outPath).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "Checksum mismatch for $asset" }
+          $binDir = Join-Path $env:RUNNER_TEMP "edm-bin"
+          New-Item -ItemType Directory -Force -Path $binDir | Out-Null
+          Copy-Item -Path $outPath -Destination (Join-Path $binDir "edm.exe") -Force
+          $binDir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Run unified verification (verify-all-local)
+        run: go -C .dev-tools run ./cmd/run-actions --root .. verify-all-local
+
+      - name: Run Go race detector (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          go test -race -count=1 ./...
+          go -C .dev-tools test -race -count=1 ./...
+
+      - name: Verify cross-platform CLI & MCP builds (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_out="$(mktemp -d)"
+          trap 'rm -rf "$tmp_out"' EXIT
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio.exe" ./cmd/efactorio
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-amd64" ./cmd/efactorio
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-arm64" ./cmd/efactorio
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-mcp.exe" ./cmd/efactorio-mcp
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-mcp-amd64" ./cmd/efactorio-mcp
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-mcp-arm64" ./cmd/efactorio-mcp
+          "${tmp_out}/efactorio-amd64" --version
+          "${tmp_out}/efactorio-mcp-amd64" --version
+
+  factorio-headless-2-1:
+    name: Factorio 2.1.28 Headless Real-Engine Verification (Linux)
+    runs-on: ubuntu-latest
+    env:
+      FACTORIO_VERSION: "2.1.28"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Cache official Factorio 2.1.28 Linux headless server
+        id: cache-factorio
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/factorio-headless-2.1.28
+          key: factorio-headless-linux-${{ env.FACTORIO_VERSION }}-v1
+
+      - name: Download official Factorio 2.1.28 Linux headless server (with Space Age data)
+        if: steps.cache-factorio.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}"
+          mkdir -p "$dest"
+          archive="${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}.tar.xz"
+          curl -fsSL "https://factorio.com/get-download/${FACTORIO_VERSION}/headless/linux64" -o "$archive"
+          tar -xJf "$archive" -C "$dest" --strip-components=1
+          rm -f "$archive"
+
+      - name: Verify headless server binary and Space Age data
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}/bin/x64/factorio"
+          test -x "$bin"
+          "$bin" --version
+          test -d "${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}/data/space-age"
+
+      - name: Run Tier 1 native Factorio 2.1.28 --test-scenario verification
+        shell: bash
+        env:
+          EUCLI_FACTORIO_BIN: ${{ runner.temp }}/factorio-headless-2.1.28/bin/x64/factorio
+          EUCLI_FACTORIO_REQUIRE: "1"
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./cmd/verify-factorio-headless --root .. --tier 1 --require

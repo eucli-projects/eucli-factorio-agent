@@ -1,26 +1,27 @@
 > 归属：[文档总索引](./README.md)
 
-# 开发约定与自检
+# 构建、验证与无头真机测试
 
-本仓库基于 `eucli-repo-base` 地基模板初始化，后续按需单向叠加测试治理底座与具体业务实现。
+## 一、本机快速验证与编译
 
-## 分区职责
+- 快速静态门禁与纯单测（无需安装 Factorio）：
+  ```bash
+  go -C .dev-tools run ./cmd/run-actions --root .. verify-fast
+  ```
+- 编译双二进制：
+  ```bash
+  go -C .dev-tools run ./cmd/run-actions --root .. build
+  go -C .dev-tools run ./cmd/run-actions --root .. build-mcp
+  ```
+- 全量离线验收（`verify-all` 默认经 `ci-route` 路由至云端 CI，`verify-all-local` 为本机兜底）：
+  ```bash
+  go -C .dev-tools run ./cmd/run-actions --root .. verify-all-local
+  ```
 
-| 路径 | 职责边界 |
-| --- | --- |
-| `README.md` | 仓库唯一总入口：写清定位、职责边界、场景速查，以及一跳直达全仓所有有效文档的总目录 |
-| `docs/` | 对外专题文档区：存放随源码公开的定稿说明，入口统一为大写 `README.md` |
-| `.dev-tools/` | 仓库级开发与治理工具物理隔离区：独立于产品源码，用于承接测试治理底座与无头验证工具 |
-| `.github/workflows/` | 云端自动化工作流区：默认自带零编译文档体检门禁 [doc-check.yml](../.github/workflows/doc-check.yml)，预留后续 CI 工作流位置 |
-| `eucli-run.json` | 仓库统一动作编排入口：收口本地门禁、验证与云端 CI 查看动作 |
-| `eucli-templates.json` | 模板版本印记清单：记录所对齐的上游模板名与三段式版本号，便于后续按差量升级 |
-| `.gitattributes` / `.gitignore` | 跨平台换行策略（默认 LF，Windows 脚本锁定 CRLF）与通用临时/私密产物忽略基线 |
-| `.gitleaks.toml` | 静态密钥扫描最小基线：继承官方默认规则集，永不整目录豁免测试代码 |
+## 二、云端 Factorio 2.1.28 无头真机 CI
 
-## 基础自检
-
-在仓库根目录可直接通过 `eucli-run` 或以下原生命令执行基础健康检查：
-
-- **文档一跳与链接严格体检**：`edm check --mode source --strict .`
-- **工作区静态密钥扫描**：`gitleaks dir --config .gitleaks.toml --redact .`
-- **云端文档门禁**：通过 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 在每次推送与 PR 自动运行共享文档体检。
+- 本仓严禁向 Git 提交任何 Factorio 游戏本体或版权美术/音频资产。
+- `.github/workflows/ci.yml` 中的 `factorio-headless-2-1` 任务会在 Linux Runner 上自动拉取并缓存官方免费免登录的 `factorio-headless_linux_2.1.28.tar.xz`（自带 Space Age 逻辑数据），在完全隔离的临时 `config.ini` 与 `mod-directory` 下运行：
+  - **Tier 1**：原生 `--test-scenario eucli-factorio-agent/selftest` + `--check-unused-prototype-data` 秒级加载、契约与零作弊断言；
+  - **Tier 2 / Tier 3**：隔离无头服 `--start-server`（真实 `efactorio` CLI + `efactorio-mcp` 并发双角色实机端到端验收）与 `--benchmark` 长时稳态回放。
+- 若需本机独立副本联调，可显式传入 `EUCLI_FACTORIO_BIN` 环境变量指向隔离无头副本；工具绝不会自动扫描或触碰宿主机玩家游戏目录。
