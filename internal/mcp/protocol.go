@@ -3,6 +3,7 @@ package mcp
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,12 +18,13 @@ const (
 	ProtocolVersion = "2025-06-18"
 	JSONRPCVersion  = "2.0"
 
-	DefaultMaxInFlight    = 8
-	DefaultCancelInFlight = 4
-	DefaultMaxResultSize  = 256 * 1024 // 256 KiB per-call response payload limit
-	DefaultActionWaitMs   = 15000
-	MaxActionWaitMs       = 30000
-	DefaultListenAddr     = "127.0.0.1:8765"
+	DefaultMaxInFlight        = 8
+	DefaultCancelInFlight     = 4
+	DefaultMaxResultSize      = 256 * 1024      // 256 KiB per-call text response payload limit
+	DefaultMaxImageResultSize = 4 * 1024 * 1024 // 4 MiB per-call PNG image payload limit
+	DefaultActionWaitMs       = 15000
+	MaxActionWaitMs           = 30000
+	DefaultListenAddr         = "127.0.0.1:8765"
 
 	DefaultHTTPReadHeaderTimeout = 10 * time.Second
 	DefaultHTTPIdleTimeout       = 120 * time.Second
@@ -107,10 +109,12 @@ type ToolCallParams struct {
 	Arguments map[string]any `json:"arguments,omitempty"`
 }
 
-// ContentItem carries one MCP content entry (compact JSON text).
+// ContentItem carries one MCP content entry (compact JSON text or base64 image).
 type ContentItem struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
 }
 
 // ToolCallResult carries both human/LLM text JSON and MCP 2025-06-18 structuredContent.
@@ -211,6 +215,49 @@ func buildSuccessToolResult(data any, tick uint64, maxBytes int, isWrite bool) T
 	}
 	return ToolCallResult{
 		Content:           []ContentItem{{Type: "text", Text: string(compact)}},
+		StructuredContent: env,
+	}
+}
+
+func buildImageToolResult(meta any, tick uint64, pngBytes []byte, maxImgBytes int) ToolCallResult {
+	if maxImgBytes <= 0 {
+		maxImgBytes = DefaultMaxImageResultSize
+	}
+	if len(pngBytes) > maxImgBytes {
+		return buildErrorToolResult(StructuredError{
+			Code:      ErrPayloadTooLarge,
+			Message:   fmt.Sprintf("snapshot PNG size %d bytes exceeds image limit %d bytes", len(pngBytes), maxImgBytes),
+			Effect:    string(protocol.EffectNotHappened),
+			Retriable: true,
+			Details: map[string]any{
+				"actual_bytes": len(pngBytes),
+				"max_bytes":    maxImgBytes,
+			},
+			Hint: "请缩小 width/height、减小 tile_px，或在 native 模式下降低 resolution_x/resolution_y",
+		})
+	}
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	env := SuccessEnvelope{
+		OK:   true,
+		Tick: tick,
+		Data: meta,
+	}
+	compact, err := json.Marshal(env)
+	if err != nil {
+		return buildErrorToolResult(StructuredError{
+			Code:      protocol.ErrInternal,
+			Message:   fmt.Sprintf("failed to encode snapshot metadata: %v", err),
+			Effect:    string(protocol.EffectUnknown),
+			Retriable: false,
+		})
+	}
+	return ToolCallResult{
+		Content: []ContentItem{
+			{Type: "text", Text: string(compact)},
+			{Type: "image", Data: base64.StdEncoding.EncodeToString(pngBytes), MimeType: "image/png"},
+		},
 		StructuredContent: env,
 	}
 }

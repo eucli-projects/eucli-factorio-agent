@@ -20,7 +20,7 @@ func printRootHelp(w io.Writer) {
   ping       探活当前目标 Factorio RCON 服务器与模组状态
   emergency  触发或解除全局急停（stop / reset）
   actor      角色租约与物理执行（list / claim / release / status / move / mine / craft / place / transfer / configure / construct / repair / space-travel）
-  world      正交世界感知与视觉标注（overview / observe / inspect / annotate）
+  world      正交世界感知、双模视觉快照与标注（overview / observe / inspect / annotate / snapshot）
   events     查看与拉取游戏事件环（summary / poll）
   task       长任务等待、查询、取消、离线对账与队列提交（wait / status / cancel / resume / uncertain / queue）
   bp         离线蓝图解码与零破坏虚影规划（inspect / plan）
@@ -64,7 +64,7 @@ func printSubcommandHelp(w io.Writer, sub string) error {
   %s config set [--log-level debug|info|warn|error] [--note <TEXT> | --note-file <PATH|->] [--expected-version <N>] [--dry-run]
   %s config reset [--expected-version <N>] [--dry-run]
   %s config server [list]
-  %s config server add <name> --host <H> --port <P> (--password <PW> | --password-file <PATH|->) [--allow-remote] [--default-actor <ID>] [--connect-timeout-ms <N>] [--rpc-timeout-ms <N>] [--idle-timeout-ms <N>] [--expected-version <N>] [--dry-run]
+  %s config server add <name> --host <H> --port <P> (--password <PW> | --password-file <PATH|->) [--allow-remote] [--default-actor <ID>] [--script-output-dir <DIR>] [--connect-timeout-ms <N>] [--rpc-timeout-ms <N>] [--idle-timeout-ms <N>] [--expected-version <N>] [--dry-run]
   %s config server remove <name> [--expected-version <N>] [--dry-run]
 `, b, b, b, b, b, b, b)
 		return nil
@@ -99,14 +99,15 @@ func printSubcommandHelp(w io.Writer, sub string) error {
 `, b, b, b, b, b, b, b, b, b, b, b, b, b, b)
 		return nil
 	case "world":
-		_, _ = fmt.Fprintf(w, `%s world - 正交世界感知与视觉标注
+		_, _ = fmt.Fprintf(w, `%s world - 正交世界感知、双模视觉快照与标注
 
 用法:
   %s world overview [--surface S] [--cell-size N]
   %s world observe [--x X --y Y] [--radius R] [--max-bytes N] [--cursor C] [--fields f1,f2] [--types t1,t2] [--names n1,n2]
   %s world inspect (--unit-number <U> | --x <X> --y <Y> [--name N])
   %s world annotate (--args-file <PATH|-> | --args-json <JSON>)
-`, b, b, b, b, b)
+  %s world snapshot [--mode auto|schematic|native] [--surface S] [--x X --y Y] [--width W] [--height H] [--radius R] [--tile-px N] [--grid=true|false] [--coords=true|false] [--legend=true|false] [--zoom Z] [--res-w W] [--res-h H] [--script-output-dir DIR] [--out PATH.png] [--include-base64]
+`, b, b, b, b, b, b)
 		return nil
 	case "events":
 		_, _ = fmt.Fprintf(w, `%s events - 游戏事件环查询

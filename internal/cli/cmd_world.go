@@ -29,8 +29,10 @@ func (a *appContext) cmdWorld(args []string) error {
 		return a.cmdWorldInspect(rest)
 	case "annotate":
 		return a.cmdWorldAnnotate(rest)
+	case "snapshot":
+		return a.cmdWorldSnapshot(rest)
 	default:
-		return exitcode.InvalidArg(fmt.Sprintf("world 未知子命令 %q（支持 overview / observe / inspect / annotate）", first))
+		return exitcode.InvalidArg(fmt.Sprintf("world 未知子命令 %q（支持 overview / observe / inspect / annotate / snapshot）", first))
 	}
 }
 

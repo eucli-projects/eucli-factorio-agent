@@ -238,6 +238,13 @@ func (a *appContext) applyServerAddFlag(rest []string, idx *int, arg string, st 
 		}
 		st.profile.DefaultActor = strings.TrimSpace(raw)
 		return false, nil
+	case "--script-output-dir":
+		raw, err := consumeFlagValue(rest, idx, name, inline, hasInline)
+		if err != nil {
+			return false, err
+		}
+		st.profile.ScriptOutputDir = strings.TrimSpace(raw)
+		return false, nil
 	case "--connect-timeout-ms":
 		return applyTimeoutField(rest, idx, name, inline, hasInline, &st.profile.ConnectTimeoutMs)
 	case "--rpc-timeout-ms":

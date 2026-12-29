@@ -110,6 +110,7 @@ func (s *Server) buildHandlers() map[string]ToolHandler {
 		"world_overview":  s.handleWorldOverview,
 		"world_observe":   s.handleWorldObserve,
 		"entity_inspect":  s.handleEntityInspect,
+		"world_snapshot":  s.handleWorldSnapshot,
 		"actor_move":      s.handleActorMove,
 		"actor_mine":      s.handleActorMine,
 		"actor_craft":     s.handleActorCraft,
@@ -258,7 +259,7 @@ func (s *Server) dispatchToolCall(ctx context.Context, req JSONRPCRequest) JSONR
 			Message:   fmt.Sprintf("unknown MCP tool: %s", params.Name),
 			Effect:    string(protocol.EffectNotHappened),
 			Retriable: false,
-			Hint:      "请先调用 tools/list 查看 18 个可用工具名称",
+			Hint:      "请先调用 tools/list 查看 19 个可用工具名称",
 		}))
 	}
 	args := params.Arguments

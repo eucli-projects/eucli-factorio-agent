@@ -31,10 +31,17 @@ type mcpRPCResponse struct {
 	} `json:"error,omitempty"`
 }
 
+type mcpContentItem struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+}
+
 type mcpToolCallResult struct {
-	Content           []struct{ Text string } `json:"content"`
-	StructuredContent json.RawMessage         `json:"structuredContent"`
-	IsError           bool                    `json:"isError"`
+	Content           []mcpContentItem `json:"content"`
+	StructuredContent json.RawMessage  `json:"structuredContent"`
+	IsError           bool             `json:"isError"`
 }
 
 type mcpToolEnvelope struct {

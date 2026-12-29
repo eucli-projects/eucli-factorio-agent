@@ -34,18 +34,19 @@ func TestServerProfileValidationAndResolution(t *testing.T) {
 		t.Fatalf("expected InvalidArgument for non-loopback without allowRemote, got %v", err)
 	}
 
-	// Single local server auto-resolves cleanly.
+	// Single local server auto-resolves cleanly (including optional ScriptOutputDir).
 	cfg, err = st.UpsertServer("local", ServerProfile{
-		Host:         "127.0.0.1",
-		RCONPort:     27015,
-		RCONPassword: "test-password",
+		Host:            "127.0.0.1",
+		RCONPort:        27015,
+		RCONPassword:    "test-password",
+		ScriptOutputDir: "/tmp/factorio-script-output",
 	}, nil, false)
 	if err != nil {
 		t.Fatalf("UpsertServer local failed: %v", err)
 	}
 	name, srv, err := cfg.ResolveServer("")
-	if err != nil || name != "local" || srv.RCONPort != 27015 {
-		t.Fatalf("expected sole server local, got name=%q srv=%+v err=%v", name, srv, err)
+	if err != nil || name != "local" || srv.RCONPort != 27015 || srv.ScriptOutputDir != "/tmp/factorio-script-output" {
+		t.Fatalf("expected sole server local with scriptOutputDir, got name=%q srv=%+v err=%v", name, srv, err)
 	}
 
 	// Adding a second server (with allowRemote=true) switches to multi-server mode:

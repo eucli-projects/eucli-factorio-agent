@@ -162,6 +162,18 @@ func httpConcurrentMoveAndChecks(ctx context.Context, client *httpMCPClient, bet
 		return fmt.Errorf("http zero-cheat NO_ITEMS: %w", err)
 	}
 	recordPass(stdout, passed, "mcp_http_zero_cheat_no_items", "code=NO_ITEMS effect=not_happened")
+
+	snapRes, snapEnv, err := mustHTTPToolOK(ctx, client, "world_snapshot", map[string]any{
+		"mode":   "auto",
+		"width":  24,
+		"height": 24,
+	})
+	if err != nil {
+		return err
+	}
+	if err := verifyMCPVisualSnapshot(snapRes, snapEnv, "mcp_http_world_snapshot_image", stdout, passed); err != nil {
+		return err
+	}
 	return nil
 }
 

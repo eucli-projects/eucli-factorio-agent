@@ -25,10 +25,12 @@ const (
 	ActionActorRelease = "actor_release"
 	ActionActorStatus  = "actor_status"
 
-	// Orthogonal world perception (3)
-	ActionWorldOverview = "world_overview"
-	ActionWorldObserve  = "world_observe"
-	ActionEntityInspect = "entity_inspect"
+	// Orthogonal world perception & dual-mode visual snapshots (5)
+	ActionWorldOverview    = "world_overview"
+	ActionWorldObserve     = "world_observe"
+	ActionEntityInspect    = "entity_inspect"
+	ActionWorldVisualScene = "world_visual_scene"
+	ActionWorldScreenshot  = "world_screenshot"
 
 	// Zero-cheat physical execution & task lifecycle (6 + task controls)
 	ActionActorMove      = "actor_move"
