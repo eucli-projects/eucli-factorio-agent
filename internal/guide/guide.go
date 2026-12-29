@@ -20,22 +20,22 @@ type Topic struct {
 var catalog = []Topic{
 	{
 		Name:    "overview",
-		Title:   "体系概览与七项 CLI 契约",
-		Summary: "独立单体边界、帮助与指南分职、便携配置、双模输出、防转义通道与写操作保护",
-		When:    "首次接触本 CLI 或理解整体设计原则时",
+		Title:   "体系概览与双二进制架构",
+		Summary: "游戏内纯被动多角色模组、独立 CLI 与独立 MCP 的职责边界与物理拆离",
+		When:    "首次接触本仓或梳理模块边界时",
 		Path:    "docs/overview.md",
 	},
 	{
 		Name:    "usage",
 		Title:   "配置、连接与安全写操作",
-		Summary: "便携数据目录优先级、单/多服务器规则、JSON 统一信封、语义退出码与乐观锁预演",
-		When:    "配置连接目标、接入自动化脚本或扩展读写子命令时",
+		Summary: "便携数据目录优先级、单/多服务器规则、双模输出、退出码、写操作保护与常用动作 JSON 载荷速查",
+		When:    "配置连接目标、接入自动化脚本或查阅常用动作参数时",
 		Path:    "docs/usage.md",
 	},
 	{
 		Name:    "protocol",
 		Title:   "游戏侧协议契约与零作弊规范",
-		Summary: "/efa 自定义命令帧格式、请求/回执信封、租约围栏、十六核心能力与绝对零作弊红线",
+		Summary: "/efa 自定义命令帧格式、请求/回执信封、租约围栏、全量能力簇（20 MCP 工具、双模视觉快照、双向聊天与载具）与绝对零作弊红线",
 		When:    "开发模组能力、桥接协议或外部工具集成时",
 		Path:    "docs/protocol.md",
 	},

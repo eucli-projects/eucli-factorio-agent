@@ -486,3 +486,197 @@ func TestActorSayMCPDispatchAndValidation(t *testing.T) {
 		t.Fatalf("invalid actor_say calls must fail fast before transport (before=%d after=%d)", callsBeforeBad, tr.callsCount())
 	}
 }
+
+func TestParityFieldPassthroughAndSchemas(t *testing.T) {
+	tr := &stubTransport{
+		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"action": req.Action, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 800, Data: raw}, nil
+		},
+		readFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"read_action": req.Action, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 800, Data: raw}, nil
+		},
+	}
+
+	srv := newTestServer(t, tr, ServerConfig{BoundActor: "eng-3"})
+	srv.svc.SetLease("eng-3", 9)
+
+	// 1. Verify schema exposes all newly aligned fields and clarifies research_queue global reach.
+	listResp := srv.HandleRequest(context.Background(), JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"parity-schema"`),
+		Method:  "tools/list",
+	})
+	listRaw, _ := json.Marshal(listResp.Result)
+	var listRes ToolsListResult
+	if err := json.Unmarshal(listRaw, &listRes); err != nil {
+		t.Fatal(err)
+	}
+	schemaProps := make(map[string]map[string]any, len(listRes.Tools))
+	for _, td := range listRes.Tools {
+		props, _ := td.InputSchema["properties"].(map[string]any)
+		schemaProps[td.Name] = props
+	}
+	wantSchemaKeys := map[string][]string{
+		"blueprint_plan":  {"shape", "all", "target_unit_number", "filled", "scale"},
+		"actor_configure": {"target_name"},
+		"world_observe":   {"entity_force", "saturation_limit"},
+		"world_overview":  {"max_cells"},
+	}
+	for tool, keys := range wantSchemaKeys {
+		for _, k := range keys {
+			if _, ok := schemaProps[tool][k]; !ok {
+				t.Fatalf("tool %q schema missing property %q", tool, k)
+			}
+		}
+	}
+	techProp, _ := schemaProps["actor_configure"]["technology"].(map[string]any)
+	techDesc, _ := techProp["description"].(string)
+	if !strings.Contains(techDesc, "全图") {
+		t.Fatalf("actor_configure.technology description should note global availability, got %q", techDesc)
+	}
+
+	// 2. Verify runtime passthrough & unit_number -> target_unit_number compatibility mapping.
+	checks := []struct {
+		name  string
+		tool  string
+		args  map[string]any
+		check func(t *testing.T, got map[string]any)
+	}{
+		{
+			name: "blueprint_plan annotate full fields",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":                 "annotate",
+				"shape":              "rectangle",
+				"area":               map[string]any{"left_top": map[string]any{"x": 0, "y": 0}, "right_bottom": map[string]any{"x": 4, "y": 4}},
+				"target_unit_number": 55,
+				"all":                true,
+				"width":              3,
+				"filled":             true,
+				"scale":              1.5,
+				"text":               "bus",
+			},
+			check: func(t *testing.T, got map[string]any) {
+				for _, k := range []string{"shape", "area", "target_unit_number", "all", "width", "filled", "scale", "text"} {
+					if _, ok := got[k]; !ok {
+						t.Fatalf("missing forwarded key %q in annotate args: %+v", k, got)
+					}
+				}
+			},
+		},
+		{
+			name: "blueprint_plan annotate maps unit_number to target_unit_number",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":          "annotate",
+				"unit_number": 77,
+				"text":        "furnace",
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["target_unit_number"] != float64(77) {
+					t.Fatalf("expected target_unit_number=77 mapped from unit_number, got %+v", got)
+				}
+			},
+		},
+		{
+			name: "blueprint_plan annotate preserves explicit target_unit_number over unit_number",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":                 "annotate",
+				"unit_number":        77,
+				"target_unit_number": 88,
+				"text":               "prefer-explicit",
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["target_unit_number"] != float64(88) {
+					t.Fatalf("expected explicit target_unit_number=88 preserved, got %+v", got)
+				}
+			},
+		},
+		{
+			name: "actor_configure wire_connect forwards target_name",
+			tool: "actor_configure",
+			args: map[string]any{
+				"op":              "wire_connect",
+				"unit_number":     10,
+				"target_position": map[string]any{"x": 2, "y": 3},
+				"target_name":     "small-electric-pole",
+				"wire":            "circuit_green",
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["target_name"] != "small-electric-pole" {
+					t.Fatalf("expected target_name forwarded, got %+v", got)
+				}
+			},
+		},
+		{
+			name: "actor_configure wire_disconnect forwards target_name",
+			tool: "actor_configure",
+			args: map[string]any{
+				"op":              "wire_disconnect",
+				"unit_number":     10,
+				"target_position": map[string]any{"x": 2, "y": 3},
+				"target_name":     "medium-electric-pole",
+				"wire":            "circuit_red",
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["target_name"] != "medium-electric-pole" {
+					t.Fatalf("expected target_name forwarded, got %+v", got)
+				}
+			},
+		},
+		{
+			name: "world_observe forwards entity_force and saturation_limit",
+			tool: "world_observe",
+			args: map[string]any{
+				"entity_force":     "enemy",
+				"saturation_limit": 256,
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["entity_force"] != "enemy" || got["saturation_limit"] != float64(256) {
+					t.Fatalf("expected entity_force & saturation_limit forwarded, got %+v", got)
+				}
+			},
+		},
+		{
+			name: "world_overview forwards max_cells",
+			tool: "world_overview",
+			args: map[string]any{
+				"max_cells": 128,
+			},
+			check: func(t *testing.T, got map[string]any) {
+				if got["max_cells"] != float64(128) {
+					t.Fatalf("expected max_cells=128 forwarded, got %+v", got)
+				}
+			},
+		},
+	}
+
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := callToolDirect(t, srv, tc.tool, tc.args)
+			res := decodeToolCallResult(t, resp)
+			if res.IsError {
+				t.Fatalf("unexpected error: %+v", res)
+			}
+			var env struct {
+				Data struct {
+					Args map[string]any `json:"args"`
+					Data struct {
+						Args map[string]any `json:"args"`
+					} `json:"data"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(res.Content[0].Text), &env); err != nil {
+				t.Fatalf("decode response failed: %v (%s)", err, res.Content[0].Text)
+			}
+			gotArgs := env.Data.Args
+			if len(gotArgs) == 0 {
+				gotArgs = env.Data.Data.Args
+			}
+			tc.check(t, gotArgs)
+		})
+	}
+}

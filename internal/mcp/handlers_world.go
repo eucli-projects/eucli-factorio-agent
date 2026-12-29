@@ -13,7 +13,7 @@ import (
 func (s *Server) handleWorldOverview(ctx context.Context, args map[string]any) ToolCallResult {
 	actorID := s.resolveActorForRead(argString(args, "actor_id"))
 	modArgs := copyKeys(args,
-		"surface", "position", "radius", "cell_size",
+		"surface", "position", "center", "radius", "cell_size", "max_cells",
 		"include_planet_profile", "include_buildings", "include_production", "include_events",
 	)
 	resp, err := s.svc.Read(ctx, protocol.ActionWorldOverview, actorID, modArgs)
@@ -27,8 +27,8 @@ func (s *Server) handleWorldObserve(ctx context.Context, args map[string]any) To
 	actorID := s.resolveActorForRead(argString(args, "actor_id"))
 	modArgs := copyKeys(args,
 		"surface", "position", "center", "radius", "area",
-		"name", "names", "type", "types", "force", "fields",
-		"limit", "cursor", "max_bytes", "max_depth",
+		"name", "names", "type", "types", "force", "entity_force", "fields",
+		"limit", "cursor", "max_bytes", "max_depth", "saturation_limit",
 	)
 	resp, err := s.svc.Read(ctx, protocol.ActionWorldObserve, actorID, modArgs)
 	if err != nil {
@@ -246,9 +246,15 @@ func (s *Server) handleBlueprintPlan(ctx context.Context, args map[string]any) T
 			return s.errResult(err)
 		}
 		modArgs := copyKeys(args,
-			"op", "position", "unit_number", "surface", "text",
-			"tag", "clear", "ttl_ticks", "radius", "color",
+			"op", "position", "area", "shape", "unit_number", "target_unit_number",
+			"surface", "text", "tag", "clear", "all", "ttl_ticks", "radius",
+			"color", "width", "filled", "scale",
 		)
+		if _, hasTarget := modArgs["target_unit_number"]; !hasTarget {
+			if unitNum, ok := modArgs["unit_number"]; ok {
+				modArgs["target_unit_number"] = unitNum
+			}
+		}
 		return s.submitAction(ctx, actorID, argString(args, "request_id"), protocol.ActionWorldAnnotate, modArgs, 0)
 	case "queue_submit":
 		actorID, err := s.resolveActorForWrite(argString(args, "actor_id"))

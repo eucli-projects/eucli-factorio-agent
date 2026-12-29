@@ -127,7 +127,12 @@ func (a *appContext) cmdEventsPoll(rest []string) error {
 		reqArgs["limit"] = limit
 	}
 	if scope != "" {
-		reqArgs["scope"] = scope
+		switch scope {
+		case "both", "global", "actor":
+			reqArgs["scope"] = scope
+		default:
+			return exitcode.InvalidArg(fmt.Sprintf("events poll 非法 --scope %q（支持 both | global | actor）", scope))
+		}
 	}
 
 	svc, err := a.openService()
