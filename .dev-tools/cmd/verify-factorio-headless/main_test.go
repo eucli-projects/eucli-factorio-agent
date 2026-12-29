@@ -54,7 +54,7 @@ func TestConfigINIAndModListGeneration(t *testing.T) {
 	if err := json.Unmarshal(rawML, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(parsed.Mods) != 5 {
-		t.Fatalf("expected 5 mods in mod-list.json, got %d", len(parsed.Mods))
+	if len(parsed.Mods) != 6 {
+		t.Fatalf("expected 6 mods in mod-list.json, got %d", len(parsed.Mods))
 	}
 }

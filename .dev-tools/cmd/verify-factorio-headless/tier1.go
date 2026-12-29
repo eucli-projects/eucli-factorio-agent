@@ -149,6 +149,7 @@ func writeModList(path string, enableSpaceAge bool) error {
 			{Name: "base", Enabled: true},
 			{Name: "elevated-rails", Enabled: enableSpaceAge},
 			{Name: "quality", Enabled: enableSpaceAge},
+			{Name: "recycler", Enabled: enableSpaceAge},
 			{Name: "space-age", Enabled: enableSpaceAge},
 			{Name: "eucli-factorio-agent", Enabled: true},
 		},

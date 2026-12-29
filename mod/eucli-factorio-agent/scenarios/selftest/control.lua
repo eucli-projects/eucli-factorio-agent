@@ -65,12 +65,14 @@ local function run_suite()
     record("dispatch_unknown_action_rejected", bad_ok, bad_err or (bad_ok and "not_happened" or tostring(bad_raw)))
   end
 
-  helpers.write_file("eucli-selftest-report.json", helpers.table_to_json({
+  local report_json = helpers.table_to_json({
     passed = all_passed,
     tick = game.tick,
     space_age = script.active_mods["space-age"] ~= nil,
     results = results
-  }), false, 0)
+  })
+  helpers.write_file("eucli-selftest-report.json", report_json, false)
+  log("EUCLI_SELFTEST_REPORT:" .. report_json)
 
   script.finish_test(all_passed)
 end
