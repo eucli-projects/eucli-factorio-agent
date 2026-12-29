@@ -6,6 +6,7 @@ local util = require("lib.util")
 local proto = require("lib.protocol")
 local guards = require("lib.guards")
 local agents = require("lib.agents")
+local reflex = require("lib.reflex")
 
 local M = {}
 
@@ -162,6 +163,9 @@ end
 function M.handle_configure(rid, rec, args, allow_remote)
   local op = type(args.op) == "string" and args.op or ""
   local force = game.forces[rec.force or "player"]
+  if op == "set_reflex" then
+    return proto.make_ok(rid, { op = op, actor_id = rec.actor_id, reflex = reflex.configure(rec, args) })
+  end
   if op == "research_queue" then
     if args.cancel == true then
       force.cancel_current_research()

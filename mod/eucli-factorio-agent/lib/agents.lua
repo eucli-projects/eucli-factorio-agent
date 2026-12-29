@@ -7,6 +7,7 @@ local events = require("lib.events")
 local craft_tracker = require("lib.craft_tracker")
 local space_travel = require("lib.space_travel")
 local body = require("lib.agents_body")
+local reflex = require("lib.reflex")
 
 local M = {}
 
@@ -110,6 +111,7 @@ function M.handle_claim(rid, req)
       body.chart_sight(rec.character)
     end
   end
+  reflex.configure(rec, args)
 
   events.push_actor(actor_id, "actor_claimed", { epoch = rec.epoch, created = created })
   return proto.make_ok(rid, {
@@ -120,7 +122,8 @@ function M.handle_claim(rid, req)
     unit_number = body.is_alive(rec) and rec.character.unit_number or nil,
     force = rec.force,
     surface = rec.surface,
-    position = body.is_alive(rec) and util.round_pos(rec.character.position, 2) or util.round_pos(rec.position, 2)
+    position = body.is_alive(rec) and util.round_pos(rec.character.position, 2) or util.round_pos(rec.position, 2),
+    reflex = reflex.status(rec)
   })
 end
 
@@ -241,6 +244,7 @@ function M.handle_status(rid, req)
     corpses = rec.corpses or {},
     last_heartbeat_tick = rec.last_heartbeat_tick,
     heartbeat_timeout_ticks = rec.heartbeat_timeout_ticks or 0,
+    reflex = reflex.status(rec),
     travel = space_travel.status(rec),
     active_task = rec.active_task and {
       task_id = rec.active_task.task_id,
