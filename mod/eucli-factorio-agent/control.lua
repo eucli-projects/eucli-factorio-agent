@@ -407,5 +407,6 @@ commands.add_command("ai-reset", "Reset emergency stop (RCON/Admin only)", funct
 end)
 
 remote.add_interface("eucli_factorio_agent", {
-  dispatch = function(raw_json) return dispatch_json(raw_json, "remote") end
+  dispatch = function(raw_json) return dispatch_json(raw_json, "remote") end,
+  on_console_chat = function(ev) chat.on_console_chat(ev) end
 })

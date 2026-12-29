@@ -184,7 +184,7 @@ local function run_chat_and_bubble_test(st)
 
   local esum = H.rpc({ v = 1, rid = "st4-chat-esum", action = "events_summary" })
   local seq_before = esum and esum.ok and esum.data and esum.data.global and esum.data.global.latest_seq or 0
-  script.raise_event(defines.events.on_console_chat, { message = "hello [gps=12.5,-8,nauvis]", player_index = nil })
+  remote.call("eucli_factorio_agent", "on_console_chat", { message = "hello [gps=12.5,-8,nauvis]", player_index = nil })
   local epoll = H.rpc({
     v = 1, rid = "st4-chat-epoll", action = "events_poll",
     args = { scope = "global", since_global_seq = seq_before, limit = 20 }
