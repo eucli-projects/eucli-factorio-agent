@@ -288,8 +288,9 @@ local function step_quality_ghost_verify_reject(st)
   if status == "completed" or status == "failed" or (game.tick - st.phase_start_tick) > 120 then
     local alpha_char = H.find_character_by_unit(surface, st.alpha_unit)
     local ghost_still = surface.find_entities_filtered({ position = st.qghost_pos, radius = 1, type = "entity-ghost" })
+    local any_built = surface.find_entities_filtered({ position = st.qghost_pos, radius = 1, name = "stone-furnace" })
     local normal_kept = alpha_char.get_item_count({ name = "stone-furnace", quality = "normal" }) == st.qghost_normal_before
-    st.qghost_rejected_normal = (#ghost_still == 1) and normal_kept and (surface.find_entity("stone-furnace", st.qghost_pos) == nil)
+    st.qghost_rejected_normal = (#ghost_still == 1) and normal_kept and (#any_built == 0)
     -- Now provide exact uncommon stone-furnace and verify clean revival.
     alpha_char.insert({ name = "stone-furnace", count = 1, quality = "uncommon" })
     local gc2 = H.rpc({
@@ -308,8 +309,8 @@ local function step_quality_ghost_verify_accept(st)
   local status = ts and ts.ok and ts.data and ts.data.status or "failed"
   if status == "completed" then
     local alpha_char = H.find_character_by_unit(surface, st.alpha_unit)
-    local built = surface.find_entity("stone-furnace", st.qghost_pos)
-    local built_uncommon = built and built.valid and built.quality and built.quality.name == "uncommon"
+    local built = surface.find_entity({ name = "stone-furnace", quality = "uncommon" }, st.qghost_pos)
+    local built_uncommon = built ~= nil and built.valid and built.quality ~= nil and built.quality.name == "uncommon"
     local unc_rem = alpha_char.get_item_count({ name = "stone-furnace", quality = "uncommon" })
     local norm_rem = alpha_char.get_item_count({ name = "stone-furnace", quality = "normal" })
     local ok_all = st.qghost_rejected_normal and built_uncommon and unc_rem == 0 and norm_rem == st.qghost_normal_before
