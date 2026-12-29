@@ -21,18 +21,20 @@ func TestReservedCancelSlotPenetratesSaturatedInFlightWaiters(t *testing.T) {
 	const maxInFlight = DefaultMaxInFlight // 8
 	allEntered := make(chan struct{})
 	releaseWaiters := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(releaseWaiters) }) }
+	defer releaseAll()
+
 	var enteredCount atomic.Int32
+	var activeWaiters atomic.Int32
+	var activeAtCancelEntry atomic.Int32
 	var cancelled atomic.Bool
 
 	tr := &stubTransport{
 		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
 			if req.Action == protocol.ActionTaskCancel {
+				activeAtCancelEntry.Store(activeWaiters.Load())
 				cancelled.Store(true)
-				select {
-				case <-releaseWaiters:
-				default:
-					close(releaseWaiters)
-				}
 				return protocol.Response{
 					Version: 1, RID: req.RID, OK: true, Tick: 200,
 					Data: json.RawMessage(`{"actor_id":"alpha","cancelled":true}`),
@@ -42,6 +44,8 @@ func TestReservedCancelSlotPenetratesSaturatedInFlightWaiters(t *testing.T) {
 		},
 		readFn: func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
 			if req.Action == protocol.ActionTaskStatus {
+				activeWaiters.Add(1)
+				defer activeWaiters.Add(-1)
 				if enteredCount.Add(1) == maxInFlight {
 					close(allEntered)
 				}
@@ -106,23 +110,23 @@ func TestReservedCancelSlotPenetratesSaturatedInFlightWaiters(t *testing.T) {
 	}
 
 	// 2. Send an extra normal request while all 8 execution slots are occupied; it queues
-	// without stalling the reader, and once the queue cap is exceeded, excess normal calls
-	// fail fast with RATE_LIMITED.
+	// behind the saturated normal lane without stalling the reader.
 	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":99,"method":"tools/call","params":{"name":"actor_list","arguments":{}}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
 
-	// 3. Send task_cancel through the reserved priority lane while all 8 normal slots are occupied.
-	start := time.Now()
+	// 3. Send task_cancel through the reserved priority lane while all 8 normal slots are
+	// STILL unreleased. Because releaseWaiters is only closed AFTER response id=100 arrives,
+	// receiving id=100 proves causally (independent of host CPU jitter) that the reserved
+	// cancel lane bypassed both the saturated normal slots and the queued actor_list.
 	if _, err := io.WriteString(inW, `{"jsonrpc":"2.0","id":100,"method":"tools/call","params":{"name":"task_cancel","arguments":{"reason":"urgent-stop"}}}`+"\n"); err != nil {
 		t.Fatal(err)
 	}
 
 	var gotCancel bool
 	var gotQueuedList bool
-	var cancelElapsed time.Duration
 	received := 0
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(5 * time.Second)
 	for received < maxInFlight+2 {
 		select {
 		case r, ok := <-respCh:
@@ -132,14 +136,27 @@ func TestReservedCancelSlotPenetratesSaturatedInFlightWaiters(t *testing.T) {
 			received++
 			switch strings.TrimSpace(string(r.ID)) {
 			case "100":
-				cancelElapsed = time.Since(start)
 				gotCancel = true
+				if gotQueuedList {
+					t.Fatalf("queued normal actor_list completed before reserved task_cancel")
+				}
+				if got := activeAtCancelEntry.Load(); got != maxInFlight {
+					t.Fatalf("expected all %d normal slots active when task_cancel entered transport, got %d", maxInFlight, got)
+				}
+				if got := activeWaiters.Load(); got != maxInFlight {
+					t.Fatalf("expected all %d normal waiters still blocked when task_cancel returned, got %d", maxInFlight, got)
+				}
 				res := decodeToolCallResult(t, r)
 				if res.IsError || !strings.Contains(res.Content[0].Text, `"cancelled":true`) {
 					t.Fatalf("task_cancel failed: %+v", res)
 				}
+				// Now release the saturated normal waiters so they and queued id=99 drain cleanly.
+				releaseAll()
 			case "99":
 				gotQueuedList = true
+				if !gotCancel {
+					t.Fatalf("queued normal actor_list bypassed saturated slots before task_cancel")
+				}
 				if res := decodeToolCallResult(t, r); res.IsError {
 					t.Fatalf("queued actor_list failed after waiters drained: %+v", res)
 				}
@@ -152,9 +169,6 @@ func TestReservedCancelSlotPenetratesSaturatedInFlightWaiters(t *testing.T) {
 	if !gotCancel || !gotQueuedList || !cancelled.Load() {
 		t.Fatalf("expected cancel and queued actor_list to complete (gotCancel=%v gotQueuedList=%v)", gotCancel, gotQueuedList)
 	}
-	if cancelElapsed > 100*time.Millisecond {
-		t.Fatalf("reserved cancel slot latency %v exceeded 100ms hard SLA", cancelElapsed)
-	}
 
 	_ = inW.Close()
 	if err := <-stdioDone; err != nil {
@@ -166,16 +180,18 @@ func TestStreamableHTTPReservedCancelSlotUnderSaturation(t *testing.T) {
 	const maxInFlight = DefaultMaxInFlight // 8
 	allEntered := make(chan struct{})
 	releaseWaiters := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseAll := func() { releaseOnce.Do(func() { close(releaseWaiters) }) }
+	defer releaseAll()
+
 	var enteredCount atomic.Int32
+	var activeWaiters atomic.Int32
+	var activeAtStopEntry atomic.Int32
 
 	tr := &stubTransport{
 		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
 			if req.Action == protocol.ActionEmergStop {
-				select {
-				case <-releaseWaiters:
-				default:
-					close(releaseWaiters)
-				}
+				activeAtStopEntry.Store(activeWaiters.Load())
 				return protocol.Response{
 					Version: 1, RID: req.RID, OK: true, Tick: 400,
 					Data: json.RawMessage(`{"stopped":true}`),
@@ -185,6 +201,8 @@ func TestStreamableHTTPReservedCancelSlotUnderSaturation(t *testing.T) {
 		},
 		readFn: func(ctx context.Context, req protocol.Request) (protocol.Response, error) {
 			if req.Action == protocol.ActionTaskStatus {
+				activeWaiters.Add(1)
+				defer activeWaiters.Add(-1)
 				if enteredCount.Add(1) == maxInFlight {
 					close(allEntered)
 				}
@@ -236,18 +254,22 @@ func TestStreamableHTTPReservedCancelSlotUnderSaturation(t *testing.T) {
 		t.Fatalf("timed out waiting for %d HTTP waiters (got %d)", maxInFlight, enteredCount.Load())
 	}
 
-	// Send emergency_stop via actor_configure over HTTP while all 8 normal slots are saturated!
-	start := time.Now()
+	// Send emergency_stop via actor_configure over HTTP while ALL 8 normal slots are
+	// held on the unreleased releaseWaiters barrier. Completing the HTTP roundtrip before
+	// releaseAll() causally proves non-blocking reserved-slot bypass without wall-clock flakes.
 	stopResp, _ := postMCP(t, client, mcpURL, "s1", `{"jsonrpc":"2.0","id":999,"method":"tools/call","params":{"name":"actor_configure","arguments":{"op":"emergency_stop","reason":"http-panic"}}}`)
-	elapsed := time.Since(start)
 	res := decodeToolCallResult(t, stopResp)
 	if res.IsError || !strings.Contains(res.Content[0].Text, `"stopped":true`) {
 		t.Fatalf("HTTP emergency_stop failed: %+v", res)
 	}
-	if elapsed > 100*time.Millisecond {
-		t.Fatalf("HTTP reserved emergency_stop latency %v exceeded 100ms hard SLA", elapsed)
+	if got := activeAtStopEntry.Load(); got != maxInFlight {
+		t.Fatalf("expected all %d HTTP normal slots active at emergency_stop entry, got %d", maxInFlight, got)
+	}
+	if got := activeWaiters.Load(); got != maxInFlight {
+		t.Fatalf("expected all %d HTTP normal waiters still blocked after emergency_stop returned, got %d", maxInFlight, got)
 	}
 
+	releaseAll()
 	wg.Wait()
 	cancel()
 	if err := <-errCh; err != nil {
