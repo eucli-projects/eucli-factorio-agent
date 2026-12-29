@@ -391,3 +391,98 @@ func TestPR7ReviewFieldPassthroughAndSchemas(t *testing.T) {
 		})
 	}
 }
+
+func TestActorSayMCPDispatchAndValidation(t *testing.T) {
+	tr := &stubTransport{
+		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{
+				"action":   req.Action,
+				"actor_id": req.ActorID,
+				"rid":      req.RID,
+				"args":     req.Args,
+			})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 700, Data: raw}, nil
+		},
+	}
+	srv := newTestServer(t, tr, ServerConfig{BoundActor: "alpha"})
+	srv.svc.SetLease("alpha", 3)
+
+	validCases := []struct {
+		name      string
+		args      map[string]any
+		wantCheck func(t *testing.T, got protocol.Request)
+	}{
+		{
+			name: "default force with bubble",
+			args: map[string]any{"message": "你好 [gps=10,20]"},
+			wantCheck: func(t *testing.T, got protocol.Request) {
+				if got.Action != protocol.ActionActorSay || got.ActorID != "alpha" {
+					t.Fatalf("unexpected req: %+v", got)
+				}
+				if got.Args["message"] != "你好 [gps=10,20]" {
+					t.Fatalf("unexpected message arg: %+v", got.Args)
+				}
+			},
+		},
+		{
+			name: "global scope without bubble",
+			args: map[string]any{"message": "global ping", "scope": "global", "bubble": false, "request_id": "say-global-1"},
+			wantCheck: func(t *testing.T, got protocol.Request) {
+				if got.RID != "say-global-1" || got.Args["scope"] != "global" || got.Args["bubble"] != false {
+					t.Fatalf("unexpected global say req: %+v", got)
+				}
+			},
+		},
+		{
+			name: "player whisper with bubble ticks",
+			args: map[string]any{"message": "psst", "scope": "player", "target_player": "engineer", "bubble": true, "bubble_ticks": 180},
+			wantCheck: func(t *testing.T, got protocol.Request) {
+				if got.Args["scope"] != "player" || got.Args["target_player"] != "engineer" || got.Args["bubble"] != true || got.Args["bubble_ticks"] != 180 {
+					t.Fatalf("unexpected player whisper args: %+v", got.Args)
+				}
+			},
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := tr.callsCount()
+			resp := callToolDirect(t, srv, "actor_say", tc.args)
+			res := decodeToolCallResult(t, resp)
+			if res.IsError {
+				t.Fatalf("actor_say failed unexpectedly: %+v", res)
+			}
+			if tr.callsCount() != before+1 {
+				t.Fatalf("expected 1 transport call, got %d", tr.callsCount()-before)
+			}
+			tr.mu.Lock()
+			last := tr.callReqs[len(tr.callReqs)-1]
+			tr.mu.Unlock()
+			tc.wantCheck(t, last)
+		})
+	}
+
+	callsBeforeBad := tr.callsCount()
+	invalidCases := []struct {
+		name string
+		args map[string]any
+	}{
+		{name: "empty message", args: map[string]any{"message": "   "}},
+		{name: "missing message", args: map[string]any{}},
+		{name: "invalid scope", args: map[string]any{"message": "hi", "scope": "surface"}},
+		{name: "player scope missing target_player", args: map[string]any{"message": "hi", "scope": "player"}},
+		{name: "non-positive bubble_ticks", args: map[string]any{"message": "hi", "bubble_ticks": 0}},
+	}
+	for _, tc := range invalidCases {
+		t.Run("invalid/"+tc.name, func(t *testing.T) {
+			resp := callToolDirect(t, srv, "actor_say", tc.args)
+			env := decodeErrorEnvelope(t, decodeToolCallResult(t, resp))
+			if env.Error.Code != protocol.ErrInvalidArgument || env.Error.Effect != string(protocol.EffectNotHappened) {
+				t.Fatalf("expected INVALID_ARGUMENT/not_happened, got %+v", env)
+			}
+		})
+	}
+	if tr.callsCount() != callsBeforeBad {
+		t.Fatalf("invalid actor_say calls must fail fast before transport (before=%d after=%d)", callsBeforeBad, tr.callsCount())
+	}
+}

@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-const expectedMCPToolCount = 19
+const expectedMCPToolCount = 20
 
 type tier2MCPConfig struct {
 	mcpBin        string
@@ -230,6 +230,36 @@ func stdioConcurrentMoveAndChecks(client *stdioMCPClient, startPos, target point
 		return fmt.Errorf("stdio lease fence: %w", err)
 	}
 	recordPass(stdout, passed, "mcp_stdio_lease_fence", "cross-actor beta rejected UNAUTHORIZED")
+
+	// Bidirectional chat & overhead speech bubble via MCP stdio + lease fence rejection.
+	_, sayEnv, err := mustStdioToolOK(client, "actor_say", map[string]any{
+		"message": "MCP stdio chat ok",
+	})
+	if err != nil {
+		return fmt.Errorf("mcp actor_say: %w", err)
+	}
+	var saySub cliSubmitData
+	var sayData struct {
+		ActorID     string  `json:"actor_id"`
+		BubbleShown bool    `json:"bubble_shown"`
+		BubbleID    *uint64 `json:"bubble_id"`
+	}
+	if err := json.Unmarshal(sayEnv.Data, &saySub); err != nil || !saySub.Completed || json.Unmarshal(saySub.Data, &sayData) != nil || !sayData.BubbleShown || sayData.BubbleID == nil {
+		return fmt.Errorf("mcp actor_say unexpected result: %s", string(sayEnv.Data))
+	}
+	recordPass(stdout, passed, "mcp_stdio_actor_say", fmt.Sprintf("actor=%s bubble_shown=true bubble_id=%d", sayData.ActorID, *sayData.BubbleID))
+
+	sayFenceRes, sayFenceEnv, err := client.CallTool("actor_say", map[string]any{
+		"actor_id": "beta",
+		"message":  "spoofed cross-actor chat",
+	})
+	if err != nil {
+		return fmt.Errorf("actor_say lease fence call: %w", err)
+	}
+	if err := assertMCPError(sayFenceRes, sayFenceEnv, "UNAUTHORIZED", "not_happened"); err != nil {
+		return fmt.Errorf("stdio actor_say lease fence: %w", err)
+	}
+	recordPass(stdout, passed, "mcp_stdio_actor_say_lease_fence", "cross-actor beta actor_say rejected UNAUTHORIZED")
 
 	// Non-blocking priority cancellation: start long walk with wait_ms=50, immediately cancel.
 	farTarget := pickFarCancelTarget(func(pos point2D) ([]buildableCandidate, error) {

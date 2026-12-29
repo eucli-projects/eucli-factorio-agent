@@ -17,6 +17,7 @@ local visual = require("lib.perception_visual")
 local planning = require("lib.planning")
 local scheduler = require("lib.scheduler")
 local reflex = require("lib.reflex")
+local chat = require("lib.chat")
 
 local TICK_BUDGET_UNITS = 24
 local GC_PERIOD_TICKS = 600
@@ -25,20 +26,20 @@ local WRITE_ACTIONS = {
   actor_claim = true, actor_release = true, actor_move = true, actor_mine = true,
   actor_craft = true, actor_place = true, actor_transfer = true, actor_configure = true,
   actor_construct = true, actor_repair = true, actor_vehicle = true, space_travel = true,
-  task_cancel = true, queue_submit = true, queue_cancel = true
+  actor_say = true, task_cancel = true, queue_submit = true, queue_cancel = true
 }
 
 local LEASED_ACTIONS = {
   actor_move = true, actor_mine = true, actor_craft = true, actor_place = true,
   actor_transfer = true, actor_configure = true, actor_construct = true, actor_repair = true,
-  actor_vehicle = true, space_travel = true, queue_submit = true, queue_cancel = true
+  actor_vehicle = true, space_travel = true, actor_say = true, queue_submit = true, queue_cancel = true
 }
 
 local IDEMPOTENT_ACTIONS = {
   actor_claim = true, actor_release = true, actor_move = true, actor_mine = true,
   actor_craft = true, actor_place = true, actor_transfer = true, actor_configure = true,
   actor_construct = true, actor_repair = true, actor_vehicle = true, space_travel = true,
-  task_cancel = true, queue_submit = true, queue_cancel = true,
+  actor_say = true, task_cancel = true, queue_submit = true, queue_cancel = true,
   emergency_stop = true, emergency_reset = true
 }
 
@@ -189,6 +190,8 @@ local function dispatch_request(req, caller_key)
         resp = scheduler.handle_submit(rid, req, rec)
       elseif action == "queue_cancel" then
         resp = scheduler.handle_cancel(rid, req, rec)
+      elseif action == "actor_say" then
+        resp = chat.handle_say(rid, req, rec)
       else
         resp = actions.dispatch_action(rid, req, rec)
       end
@@ -350,6 +353,11 @@ script.on_event(defines.events.on_research_finished, function(event)
   end
 end)
 
+script.on_event(defines.events.on_console_chat, function(event)
+  local ok, err = pcall(chat.on_console_chat, event)
+  if not ok then record_internal_error("on_console_chat", err) end
+end)
+
 -- Commands & remote interface ------------------------------------------------
 
 commands.add_command("efa", "Eucli Factorio Agent JSON-RPC entrypoint (RCON/Admin only)", function(cmd)
@@ -399,5 +407,6 @@ commands.add_command("ai-reset", "Reset emergency stop (RCON/Admin only)", funct
 end)
 
 remote.add_interface("eucli_factorio_agent", {
-  dispatch = function(raw_json) return dispatch_json(raw_json, "remote") end
+  dispatch = function(raw_json) return dispatch_json(raw_json, "remote") end,
+  on_console_chat = function(ev) chat.on_console_chat(ev) end
 })

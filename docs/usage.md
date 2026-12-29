@@ -18,4 +18,4 @@
 ## 三、人机双模输出、防转义与写操作保护
 
 - 默认输出精炼人类可读文本，加 `--json` 返回统一稳定 JSON 信封（`{ "ok": true, "data": ... }` 或 `{ "ok": false, "error": ... }`）并搭配语义退出码（`0` 成功、`1` 内部错、`2` 参数错、`3` 配置非法、`4` 连接或游戏规则拒绝、`5` 资源不存在、`6` 并发版本/租约冲突）。
-- 复杂文本入参提供 `--xxx-file <路径|->` 通道避开 Shell 转义；高风险写操作支持 `--expected-version` 乐观锁与 `--dry-run` 预演。
+- 复杂文本入参提供 `--xxx-file <路径|->` 通道避开 Shell 转义（例如 `efactorio actor say` 支持位置参数、`--message` 与 `--message-file <PATH|->`，以及 `--scope force|global|player`、`--player` 与头顶气泡选项 `--bubble` / `--bubble-ticks`）；高风险写操作支持 `--expected-version` 乐观锁与 `--dry-run` 预演。

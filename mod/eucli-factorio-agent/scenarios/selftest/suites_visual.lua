@@ -130,9 +130,87 @@ local function run_world_screenshot_test(st)
     string.format("unch=%s path=%s res_ok=%s", tostring(unch_ok), tostring(rel), tostring(res_ok)))
 end
 
+local function is_render_obj_alive(id)
+  if id == nil then return false end
+  local ok, obj = pcall(rendering.get_object_by_id, id)
+  return ok and obj ~= nil and obj.valid == true
+end
+
+local function run_chat_and_bubble_test(st)
+  local cl = H.rpc({
+    v = 1, rid = "st4-chat-claim", action = "actor_claim",
+    args = { actor_id = "chatter", position = { x = -12, y = 4 } }
+  })
+  local ep = cl and cl.ok and cl.data and cl.data.epoch or nil
+  if not ep then
+    H.record(st, "actor_chat_bubble_and_player_chat_events", false, "failed to claim chatter")
+    return
+  end
+
+  local say1 = H.rpc({
+    v = 1, rid = "st4-chat-say1", actor_id = "chatter", epoch = ep, action = "actor_say",
+    args = { scope = "force", message = "你好 [gps=10,20] [color=red]hack[/color]", bubble = true, bubble_ticks = 300 }
+  })
+  local d1 = say1 and say1.ok and say1.data or nil
+  local msg1 = d1 and d1.message or ""
+  local sanitize_ok = d1 ~= nil
+    and string.find(msg1, "你好", 1, true) ~= nil and string.find(msg1, "[gps=10,20]", 1, true) ~= nil
+    and string.find(msg1, "[color=", 1, true) == nil and string.find(msg1, "[/color]", 1, true) == nil
+  local b1_id = d1 and d1.bubble_id or nil
+  local b1_ok = d1 ~= nil and d1.bubble_shown == true and is_render_obj_alive(b1_id)
+
+  local say2 = H.rpc({
+    v = 1, rid = "st4-chat-say2", actor_id = "chatter", epoch = ep, action = "actor_say",
+    args = { message = "second bubble message" }
+  })
+  local d2 = say2 and say2.ok and say2.data or nil
+  local b2_id = d2 and d2.bubble_id or nil
+  local replace_ok = d2 ~= nil and d2.bubble_shown == true
+    and b2_id ~= nil and b2_id ~= b1_id and (not is_render_obj_alive(b1_id)) and is_render_obj_alive(b2_id)
+
+  local bad_p = H.rpc({
+    v = 1, rid = "st4-chat-badp", actor_id = "chatter", epoch = ep, action = "actor_say",
+    args = { scope = "player", target_player = "nonexistent_player_xyz", message = "whisper" }
+  })
+  local bad_p_ok = bad_p ~= nil and bad_p.ok == false and bad_p.error ~= nil
+    and bad_p.error.code == "INVALID_ARGUMENT" and bad_p.error.effect == "not_happened"
+
+  local rel = H.rpc({
+    v = 1, rid = "st4-chat-rel", actor_id = "chatter", epoch = ep, action = "actor_release",
+    args = { destroy = true }
+  })
+  local release_clean_ok = rel ~= nil and rel.ok == true and rel.data and rel.data.destroyed == true
+    and (not is_render_obj_alive(b2_id))
+
+  local esum = H.rpc({ v = 1, rid = "st4-chat-esum", action = "events_summary" })
+  local seq_before = esum and esum.ok and esum.data and esum.data.global and esum.data.global.latest_seq or 0
+  remote.call("eucli_factorio_agent", "on_console_chat", { message = "hello [gps=12.5,-8,nauvis]", player_index = nil })
+  local epoll = H.rpc({
+    v = 1, rid = "st4-chat-epoll", action = "events_poll",
+    args = { scope = "global", since_global_seq = seq_before, limit = 20 }
+  })
+  local chat_ev_ok = false
+  for _, ev in ipairs((epoll and epoll.ok and epoll.data and epoll.data.global and epoll.data.global.events) or {}) do
+    local p = ev.kind == "player_chat" and ev.data or nil
+    local g1 = p and type(p.gps_pings) == "table" and p.gps_pings[1] or nil
+    if p and p.player == "server" and p.message == "hello [gps=12.5,-8,nauvis]"
+      and g1 and g1.x == 12.5 and g1.y == -8 and g1.surface == "nauvis" then
+      chat_ev_ok = true
+      break
+    end
+  end
+
+  local passed = sanitize_ok and b1_ok and replace_ok and bad_p_ok and release_clean_ok and chat_ev_ok
+  H.record(st, "actor_chat_bubble_and_player_chat_events", passed,
+    string.format("sanitize=%s b1=%s replace=%s bad_p=%s rel_clean=%s chat_ev=%s",
+      tostring(sanitize_ok), tostring(b1_ok), tostring(replace_ok),
+      tostring(bad_p_ok), tostring(release_clean_ok), tostring(chat_ev_ok)))
+end
+
 function M.run_visual_tests(st, surface, force)
   run_visual_scene_test(st, surface, force)
   run_world_screenshot_test(st)
+  run_chat_and_bubble_test(st)
 end
 
 local function colors_differ(c1, c2)

@@ -154,6 +154,7 @@ var expectedToolNames = []string{
 	"actor_place",
 	"actor_transfer",
 	"actor_configure",
+	"actor_say",
 	"task_wait",
 	"task_cancel",
 	"task_resume",
