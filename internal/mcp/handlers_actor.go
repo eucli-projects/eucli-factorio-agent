@@ -253,7 +253,7 @@ func routeConfigureOp(op string, args map[string]any) (string, map[string]any, i
 	case "set_recipe", "rotate", "set_filter", "wire_connect", "wire_disconnect", "deconstruct", "research_queue", "set_reflex":
 		modArgs := copyKeys(args,
 			"op", "unit_number", "position", "name", "surface", "recipe", "quality",
-			"reverse", "index", "filter", "wire", "target_unit_number", "target_position",
+			"reverse", "index", "filter", "wire", "target_unit_number", "target_position", "target_name",
 			"technology", "cancel", "reflex_enabled", "allow_foreign_building",
 		)
 		return protocol.ActionActorConfigure, modArgs, 0, nil

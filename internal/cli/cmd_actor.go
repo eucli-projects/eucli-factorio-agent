@@ -44,6 +44,8 @@ func (a *appContext) cmdActor(args []string) error {
 		return a.cmdActorConstruct(rest)
 	case "repair":
 		return a.cmdActorRepair(rest)
+	case "vehicle":
+		return a.cmdActorVehicle(rest)
 	case "space-travel":
 		return a.cmdActorSpaceTravel(rest)
 	case "say":
@@ -86,12 +88,14 @@ func (a *appContext) cmdActorList(rest []string) error {
 }
 
 type actorClaimState struct {
-	actorID    string
-	force      string
-	surface    string
-	pos        posFlags
-	hbTicks    int
-	hbTicksSet bool
+	actorID       string
+	force         string
+	surface       string
+	pos           posFlags
+	hbTicks       int
+	hbTicksSet    bool
+	reflexEnabled bool
+	reflexSet     bool
 }
 
 func (a *appContext) cmdActorClaim(rest []string) error {
@@ -141,6 +145,9 @@ func (a *appContext) cmdActorClaim(rest []string) error {
 	if st.hbTicksSet {
 		reqArgs["heartbeat_timeout_ticks"] = st.hbTicks
 	}
+	if st.reflexSet {
+		reqArgs["reflex_enabled"] = st.reflexEnabled
+	}
 
 	svc, err := a.openService()
 	if err != nil {
@@ -186,6 +193,14 @@ func (a *appContext) applyActorClaimFlag(rest []string, idx *int, arg string, st
 		}
 		st.hbTicks = v
 		st.hbTicksSet = true
+		return false, nil
+	case "--reflex-enabled":
+		v, err := parseBoolFlag(name, inline, hasInline)
+		if err != nil {
+			return false, err
+		}
+		st.reflexEnabled = v
+		st.reflexSet = true
 		return false, nil
 	default:
 		handled, wantHelp, err := a.consumeServiceFlag(rest, idx, name, inline, hasInline)

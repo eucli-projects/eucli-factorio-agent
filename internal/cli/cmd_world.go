@@ -37,11 +37,16 @@ func (a *appContext) cmdWorld(args []string) error {
 }
 
 func (a *appContext) cmdWorldOverview(rest []string) error {
+	var pos posFlags
 	var surface string
 	var cellSize int
-	cellSet := false
+	var radius float64
+	cellSet, radiusSet := false, false
 
 	wantHelp, err := a.parseFlagLoop(rest, "world overview", nil, func(i *int, name, inline string, hasInline bool) (bool, error) {
+		if ok, err := pos.consume(rest, i, name, inline, hasInline); ok || err != nil {
+			return ok, err
+		}
 		switch name {
 		case "--surface":
 			v, err := consumeFlagValue(rest, i, name, inline, hasInline)
@@ -61,6 +66,17 @@ func (a *appContext) cmdWorldOverview(rest []string) error {
 			}
 			cellSize, cellSet = n, true
 			return true, nil
+		case "--radius":
+			v, err := consumeFlagValue(rest, i, name, inline, hasInline)
+			if err != nil {
+				return false, err
+			}
+			r, err := parsePosFloat(v, name)
+			if err != nil {
+				return false, err
+			}
+			radius, radiusSet = r, true
+			return true, nil
 		default:
 			return false, nil
 		}
@@ -78,6 +94,14 @@ func (a *appContext) cmdWorldOverview(rest []string) error {
 	}
 	if cellSet {
 		reqArgs["cell_size"] = cellSize
+	}
+	if p, ok, err := pos.toMap(); err != nil {
+		return err
+	} else if ok {
+		reqArgs["center"] = p
+	}
+	if radiusSet {
+		reqArgs["radius"] = radius
 	}
 
 	svc, err := a.openService()
