@@ -23,6 +23,7 @@ type Config struct {
 	Port            int
 	Password        string
 	AllowRemote     bool
+	MultiPacket     bool // optional standard Source RCON tail-sentinel multi-packet mode
 	ConnectTimeout  time.Duration
 	RPCTimeout      time.Duration
 	IdleTimeout     time.Duration
