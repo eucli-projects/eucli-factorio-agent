@@ -43,6 +43,7 @@ const (
 	ActionActorRepair    = "actor_repair"
 	ActionActorVehicle   = "actor_vehicle"
 	ActionSpaceTravel    = "space_travel"
+	ActionActorSay       = "actor_say"
 	ActionQueueSubmit    = "queue_submit"
 	ActionTaskStatus     = "task_status"
 	ActionTaskCancel     = "task_cancel"

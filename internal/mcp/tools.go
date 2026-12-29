@@ -1,6 +1,6 @@
 package mcp
 
-// buildToolDefinitions returns the 19 golden sweet-spot MCP tool definitions
+// buildToolDefinitions returns the 20 golden sweet-spot MCP tool definitions
 // with concise, strong JSON Schemas designed to minimize prompt tokens while
 // preventing argument guesswork across models.
 func buildToolDefinitions() []ToolDefinition {
@@ -242,6 +242,20 @@ func buildToolDefinitions() []ToolDefinition {
 			[]string{"op"},
 		),
 		toolDef(
+			"actor_say",
+			"让 AI 工程师角色在游戏内聊天栏发言并默认在头顶显示临时对话气泡（受 actor_id + epoch 租约与 --lock-actor 围栏约束，自动防护富文本注入并保留合法 [gps=...] 坐标标注）。",
+			map[string]any{
+				"message":       strProp("发言内容（非空，支持中文 UTF-8 与 [gps=x,y] / [gps=x,y,surface]）"),
+				"scope":         enumProp("可见范围：force（默认阵营）/ global（全服）/ player（私聊指定玩家）", []string{"force", "global", "player"}),
+				"target_player": strProp("当 scope=player 时必填的目标玩家名"),
+				"bubble":        boolProp("是否在角色头顶显示临时对话气泡（默认 true）"),
+				"bubble_ticks":  intProp("头顶气泡持续 tick 数（默认 300，自动钳制到 60..900）"),
+				"actor_id":      strProp("目标角色 ID（默认会话角色；--lock-actor 下禁止越权）"),
+				"request_id":    strProp("调用方幂等键"),
+			},
+			[]string{"message"},
+		),
+		toolDef(
 			"task_wait",
 			"在独立只读通道上有界等待 task_id 完成或返回最新进度（绝不阻塞 task_cancel 优先槽）。",
 			map[string]any{
@@ -348,96 +362,5 @@ func buildToolDefinitions() []ToolDefinition {
 			},
 			[]string{"mode", "name"},
 		),
-	}
-}
-
-func toolDef(name, desc string, props map[string]any, required []string) ToolDefinition {
-	schema := map[string]any{
-		"type":       "object",
-		"properties": props,
-	}
-	if len(required) > 0 {
-		schema["required"] = required
-	}
-	return ToolDefinition{
-		Name:        name,
-		Description: desc,
-		InputSchema: schema,
-	}
-}
-
-func strProp(desc string) map[string]any {
-	return map[string]any{"type": "string", "description": desc}
-}
-
-func numProp(desc string) map[string]any {
-	return map[string]any{"type": "number", "description": desc}
-}
-
-func intProp(desc string) map[string]any {
-	return map[string]any{"type": "integer", "description": desc}
-}
-
-func boolProp(desc string) map[string]any {
-	return map[string]any{"type": "boolean", "description": desc}
-}
-
-func anyProp(desc string) map[string]any {
-	return map[string]any{"description": desc}
-}
-
-func objProp(desc string) map[string]any {
-	return map[string]any{"type": "object", "description": desc}
-}
-
-func enumProp(desc string, values []string) map[string]any {
-	return map[string]any{"type": "string", "enum": values, "description": desc}
-}
-
-func strArrayProp(desc string) map[string]any {
-	return map[string]any{
-		"type":        "array",
-		"items":       map[string]any{"type": "string"},
-		"description": desc,
-	}
-}
-
-func arrayObjProp(desc string) map[string]any {
-	return map[string]any{
-		"type":        "array",
-		"items":       map[string]any{"type": "object"},
-		"description": desc,
-	}
-}
-
-func strMapProp(desc string) map[string]any {
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": map[string]any{"type": "string"},
-		"description":          desc,
-	}
-}
-
-func posProp(desc string) map[string]any {
-	return map[string]any{
-		"type":        "object",
-		"description": desc,
-		"properties": map[string]any{
-			"x": map[string]any{"type": "number"},
-			"y": map[string]any{"type": "number"},
-		},
-		"required": []string{"x", "y"},
-	}
-}
-
-func areaProp(desc string) map[string]any {
-	return map[string]any{
-		"type":        "object",
-		"description": desc,
-		"properties": map[string]any{
-			"left_top":     posProp("左上角坐标"),
-			"right_bottom": posProp("右下角坐标"),
-		},
-		"required": []string{"left_top", "right_bottom"},
 	}
 }

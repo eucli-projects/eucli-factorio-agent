@@ -461,3 +461,128 @@ func TestContractCLIWorldSnapshotDualModeAndScriptOutputDir(t *testing.T) {
 		t.Fatalf("config server add --script-output-dir failed: code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestContractCLIActorSayWorkflow(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "say-data")
+	t.Setenv(identity.ServerEnvVar, "")
+	_ = os.Unsetenv(identity.ServerEnvVar)
+	t.Setenv(identity.ActorEnvVar, "")
+	_ = os.Unsetenv(identity.ActorEnvVar)
+
+	var (
+		mu      sync.Mutex
+		sayReqs []protocol.Request
+	)
+	srv := startWorkflowMockServer(t, "say-pass", func(req protocol.Request) (protocol.Response, bool) {
+		if req.Action == protocol.ActionActorSay {
+			mu.Lock()
+			sayReqs = append(sayReqs, req)
+			mu.Unlock()
+			bubbleShown := true
+			if b, ok := req.Args["bubble"].(bool); ok {
+				bubbleShown = b
+			}
+			return wfOK(req.RID, 800, map[string]any{
+				"actor_id":      req.ActorID,
+				"scope":         req.Args["scope"],
+				"target_player": req.Args["target_player"],
+				"message":       req.Args["message"],
+				"bubble_shown":  bubbleShown,
+				"bubble_id":     99,
+				"bubble_ticks":  300,
+				"as_of_tick":    800,
+			}), false
+		}
+		return wfOK(req.RID, 800, map[string]any{}), false
+	})
+
+	code, out, errOut := runCLI([]string{
+		"--data-dir", dataDir, "--json",
+		"config", "server", "add", "local",
+		"--host", srv.host, "--port", strconv.Itoa(srv.port),
+		"--password", "say-pass", "--default-actor", "alpha",
+	}, "")
+	if code != exitcode.OK {
+		t.Fatalf("config server add failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 1. Positional message with default force scope.
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--epoch", "2", "--json",
+		"actor", "say", "iron smelter ready",
+	}, "")
+	if code != exitcode.OK || !strings.Contains(out, `"bubble_shown": true`) || !strings.Contains(out, `"iron smelter ready"`) {
+		t.Fatalf("positional actor say failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 2. --message with --scope player --player Bob --bubble=false --bubble-ticks 180.
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--actor", "alpha", "--epoch", "2", "--rid", "cli-say-p1", "--json",
+		"actor", "say", "--message", "whisper to bob", "--scope", "player", "--player", "Bob", "--bubble=false", "--bubble-ticks", "180",
+	}, "")
+	if code != exitcode.OK || !strings.Contains(out, `"bubble_shown": false`) {
+		t.Fatalf("player whisper actor say failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 3. --message-file - via stdin with --scope global.
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--epoch", "2", "--json",
+		"actor", "say", "--message-file", "-", "--scope", "global",
+	}, "来自标准输入的消息 [gps=1,2]\n")
+	if code != exitcode.OK || !strings.Contains(out, `"global"`) {
+		t.Fatalf("stdin --message-file actor say failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	// 4. --message-file from disk file.
+	msgPath := filepath.Join(t.TempDir(), "msg.txt")
+	if err := os.WriteFile(msgPath, []byte("from disk file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--epoch", "2", "--json",
+		"actor", "say", "--message-file", msgPath,
+	}, "")
+	if code != exitcode.OK || !strings.Contains(out, `"from disk file"`) {
+		t.Fatalf("disk --message-file actor say failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	mu.Lock()
+	gotCount := len(sayReqs)
+	req1 := sayReqs[0]
+	req2 := sayReqs[1]
+	req3 := sayReqs[2]
+	mu.Unlock()
+	if gotCount != 4 {
+		t.Fatalf("expected 4 actor_say RPCs, got %d", gotCount)
+	}
+	if req1.Args["scope"] != "force" || req1.Args["message"] != "iron smelter ready" {
+		t.Fatalf("unexpected req1 args: %+v", req1.Args)
+	}
+	if _, hasBubble := req1.Args["bubble"]; hasBubble {
+		t.Fatalf("omitted --bubble should leave bubble unset for mod default, got %+v", req1.Args)
+	}
+	if req2.RID != "cli-say-p1" || req2.Args["scope"] != "player" || req2.Args["target_player"] != "Bob" || req2.Args["bubble"] != false || req2.Args["bubble_ticks"] != float64(180) {
+		t.Fatalf("unexpected req2 args: %+v", req2)
+	}
+	if req3.Args["scope"] != "global" || req3.Args["message"] != "来自标准输入的消息 [gps=1,2]" {
+		t.Fatalf("unexpected req3 args: %+v", req3.Args)
+	}
+
+	// 5. Validation errors (exit code 2, never reach server).
+	badCmds := [][]string{
+		{"--data-dir", dataDir, "actor", "say"},
+		{"--data-dir", dataDir, "actor", "say", "pos-msg", "--message", "flag-msg"},
+		{"--data-dir", dataDir, "actor", "say", "pos-msg", "--message-file", "-"},
+		{"--data-dir", dataDir, "actor", "say", "--message", "a", "--message-file", "-"},
+		{"--data-dir", dataDir, "actor", "say", "extra1", "extra2"},
+		{"--data-dir", dataDir, "actor", "say", "--message", "hi", "--scope", "invalid"},
+		{"--data-dir", dataDir, "actor", "say", "--message", "hi", "--scope", "player"},
+		{"--data-dir", dataDir, "actor", "say", "--message", "hi", "--bubble-ticks", "0"},
+	}
+	for _, cmd := range badCmds {
+		c, _, _ := runCLI(cmd, "stdin-content")
+		if c != exitcode.InvalidArgument {
+			t.Fatalf("cmd %v: expected exit 2, got %d", cmd, c)
+		}
+	}
+}

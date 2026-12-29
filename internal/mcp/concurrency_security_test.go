@@ -301,6 +301,8 @@ func TestLockedActorLeaseIsolation(t *testing.T) {
 		{name: "actor_claim", args: map[string]any{}},
 		{name: "actor_place", args: map[string]any{"name": "wooden-chest", "position": map[string]any{"x": 1, "y": 1}}},
 		{name: "actor_place", args: map[string]any{"actor_id": "alpha", "name": "wooden-chest", "position": map[string]any{"x": 2, "y": 1}}},
+		{name: "actor_say", args: map[string]any{"message": "bound actor hello"}},
+		{name: "actor_say", args: map[string]any{"actor_id": "alpha", "message": "explicit bound hello"}},
 		{name: "task_cancel", args: map[string]any{"actor_id": "alpha", "reason": "self"}},
 	} {
 		resp := callToolDirect(t, srv, tc.name, tc.args)
@@ -324,6 +326,7 @@ func TestLockedActorLeaseIsolation(t *testing.T) {
 		{name: "actor_place", args: map[string]any{"actor_id": "beta", "name": "wooden-chest", "position": map[string]any{"x": 1, "y": 1}}},
 		{name: "actor_transfer", args: map[string]any{"actor_id": "beta", "op": "put", "item": "iron-plate", "count": 1, "unit_number": 9}},
 		{name: "actor_configure", args: map[string]any{"actor_id": "beta", "op": "rotate", "unit_number": 9}},
+		{name: "actor_say", args: map[string]any{"actor_id": "beta", "message": "spoofed message"}},
 		{name: "task_cancel", args: map[string]any{"actor_id": "beta", "reason": "hijack"}},
 		{name: "blueprint_plan", args: map[string]any{"actor_id": "beta", "op": "place_ghosts", "position": map[string]any{"x": 0, "y": 0}}},
 	}

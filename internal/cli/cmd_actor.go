@@ -46,6 +46,8 @@ func (a *appContext) cmdActor(args []string) error {
 		return a.cmdActorRepair(rest)
 	case "space-travel":
 		return a.cmdActorSpaceTravel(rest)
+	case "say":
+		return a.cmdActorSay(rest)
 	default:
 		return exitcode.InvalidArg(fmt.Sprintf("actor 未知子命令 %q（使用 efactorio help actor 查看支持列表）", first))
 	}

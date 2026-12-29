@@ -19,7 +19,7 @@ func printRootHelp(w io.Writer) {
   config     管理便携配置与 Factorio RCON 服务器列表（show / set / reset / server）
   ping       探活当前目标 Factorio RCON 服务器与模组状态
   emergency  触发或解除全局急停（stop / reset）
-  actor      角色租约与物理执行（list / claim / release / status / move / mine / craft / place / transfer / configure / construct / repair / space-travel）
+  actor      角色租约与物理执行（list / claim / release / status / move / mine / craft / place / transfer / configure / construct / repair / space-travel / say）
   world      正交世界感知、双模视觉快照与标注（overview / observe / inspect / annotate / snapshot）
   events     查看与拉取游戏事件环（summary / poll）
   task       长任务等待、查询、取消、离线对账与队列提交（wait / status / cancel / resume / uncertain / queue）
@@ -96,7 +96,8 @@ func printSubcommandHelp(w io.Writer, sub string) error {
   %s actor construct [--x X --y Y] [--radius R]
   %s actor repair (--unit-number <U> | --x <X> --y <Y>)
   %s actor space-travel --op status|board_rocket|land_on_planet [--args-file <PATH|->]
-`, b, b, b, b, b, b, b, b, b, b, b, b, b, b)
+  %s actor say [<message> | --message <TEXT> | --message-file <PATH|->] [--scope force|global|player] [--player <NAME>] [--bubble=true|false] [--bubble-ticks N]
+`, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b)
 		return nil
 	case "world":
 		_, _ = fmt.Fprintf(w, `%s world - 正交世界感知、双模视觉快照与标注

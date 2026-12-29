@@ -7,6 +7,14 @@ local util = require("lib.util")
 
 local M = {}
 
+local clear_hooks = {}
+
+function M.register_clear_hook(fn)
+  if type(fn) == "function" then
+    clear_hooks[#clear_hooks + 1] = fn
+  end
+end
+
 local NAMEPLATE_OFFSET = { 0, -2.1 }
 local NAMEPLATE_SCALE = 1.15
 local TAG_MOVE_THRESHOLD = 1.5
@@ -171,6 +179,9 @@ function M.clear_actor(rec)
     if tag then pcall(function() tag.destroy() end) end
   end
   rec.markers = nil
+  for i = 1, #clear_hooks do
+    pcall(clear_hooks[i], rec)
+  end
 end
 
 function M.sync_actor(rec, _tick)

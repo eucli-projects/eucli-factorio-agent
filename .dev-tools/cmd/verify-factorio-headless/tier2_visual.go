@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 )
 
 const (
@@ -74,6 +75,37 @@ func cliCheckVisualSnapshot(ctx context.Context, cfg tier2CLIConfig, out *tier2C
 	}
 	recordPass(cfg.stdout, &out.passed, "cli_world_snapshot_native_headless_err",
 		fmt.Sprintf("exit=%d code=NATIVE_SCREENSHOT_UNAVAILABLE effect=not_happened", nativeRes.exitCode))
+	return nil
+}
+
+func cliCheckActorSay(ctx context.Context, cfg tier2CLIConfig, out *tier2CLIOutcome) error {
+	saySub, err := execCLISubmit(ctx, cfg, "actor", "say",
+		"--actor", "alpha",
+		"--epoch", strconv.FormatInt(out.alphaEpoch, 10),
+		"--message", "CLI chat ok",
+		"--json",
+	)
+	if err != nil {
+		return fmt.Errorf("actor say: %w", err)
+	}
+	if !saySub.Completed {
+		return fmt.Errorf("actor say expected completed=true")
+	}
+	var payload struct {
+		ActorID     string  `json:"actor_id"`
+		Scope       string  `json:"scope"`
+		Message     string  `json:"message"`
+		BubbleShown bool    `json:"bubble_shown"`
+		BubbleID    *uint64 `json:"bubble_id"`
+	}
+	if err := json.Unmarshal(saySub.Data, &payload); err != nil {
+		return fmt.Errorf("decode actor say payload (%s): %w", string(saySub.Data), err)
+	}
+	if payload.ActorID != "alpha" || payload.Scope != "force" || payload.Message != "CLI chat ok" || !payload.BubbleShown || payload.BubbleID == nil {
+		return fmt.Errorf("unexpected actor say payload: %+v", payload)
+	}
+	recordPass(cfg.stdout, &out.passed, "cli_actor_say",
+		fmt.Sprintf("scope=%s bubble_shown=true bubble_id=%d", payload.Scope, *payload.BubbleID))
 	return nil
 }
 

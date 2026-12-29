@@ -538,6 +538,17 @@ func TestControlActorWorldEventsTaskAndBlueprintPlanCommands(t *testing.T) {
 			},
 		},
 		{
+			name:    "actor say via stdin",
+			args:    []string{"--data-dir", dataDir, "--epoch", "4", "--json", "actor", "say", "--message-file", "-", "--scope", "global", "--bubble=false", "--bubble-ticks", "240"},
+			stdin:   "hello team [gps=5,6]\n",
+			wantAct: protocol.ActionActorSay,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["message"] != "hello team [gps=5,6]" || req.Args["scope"] != "global" || req.Args["bubble"] != false || req.Args["bubble_ticks"] != float64(240) {
+					t.Fatalf("unexpected say args: %+v", req.Args)
+				}
+			},
+		},
+		{
 			name:    "actor release",
 			args:    []string{"--data-dir", dataDir, "--json", "actor", "release", "--actor", "alpha", "--epoch", "4", "--destroy"},
 			wantAct: protocol.ActionActorRelease,
