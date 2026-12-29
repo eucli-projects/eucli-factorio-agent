@@ -9,4 +9,10 @@
 Thumbs.db
 desktop.ini
 
-# === Overlay: 叠加测试底座或应用形态模板后，在下方追加专属忽略规则 ===
+# === Overlay (eucli-test-base): 测试与验证产物 ===
+dist/
+*.test
+*.out
+coverage.*
+
+# === Overlay (App Template): 叠加具体应用形态模板后在下方追加 ===
