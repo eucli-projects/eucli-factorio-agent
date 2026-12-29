@@ -216,3 +216,178 @@ func TestMCPRunStdioOfflineWithDataFileFlag(t *testing.T) {
 		t.Fatalf("expected structured NO_TRANSPORT in offline mode, got %+v", liveErr)
 	}
 }
+
+func TestPR7ReviewFieldPassthroughAndSchemas(t *testing.T) {
+	tr := &stubTransport{
+		callFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"action": req.Action, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 600, Data: raw}, nil
+		},
+		readFn: func(_ context.Context, req protocol.Request) (protocol.Response, error) {
+			raw, _ := json.Marshal(map[string]any{"read_action": req.Action, "args": req.Args})
+			return protocol.Response{Version: 1, RID: req.RID, OK: true, Tick: 600, Data: raw}, nil
+		},
+	}
+
+	srv := newTestServer(t, tr, ServerConfig{BoundActor: "eng-2"})
+	srv.svc.SetLease("eng-2", 7)
+
+	// 1. Verify Schema exposes all newly added properties and set_reflex op.
+	listResp := srv.HandleRequest(context.Background(), JSONRPCRequest{
+		JSONRPC: JSONRPCVersion,
+		ID:      json.RawMessage(`"schema-check"`),
+		Method:  "tools/list",
+	})
+	listRaw, _ := json.Marshal(listResp.Result)
+	var listRes ToolsListResult
+	if err := json.Unmarshal(listRaw, &listRes); err != nil {
+		t.Fatal(err)
+	}
+	schemaProps := make(map[string]map[string]any, len(listRes.Tools))
+	for _, td := range listRes.Tools {
+		props, _ := td.InputSchema["properties"].(map[string]any)
+		schemaProps[td.Name] = props
+	}
+	wantSchemaKeys := map[string][]string{
+		"world_observe":   {"names", "types", "center"},
+		"blueprint_plan":  {"dry_run", "plan_id", "names", "positions", "ghosts", "width", "height", "size", "tag", "clear", "ttl_ticks", "color", "guards"},
+		"actor_claim":     {"reflex_enabled"},
+		"actor_configure": {"reflex_enabled", "silo_position"},
+	}
+	for tool, keys := range wantSchemaKeys {
+		for _, k := range keys {
+			if _, ok := schemaProps[tool][k]; !ok {
+				t.Fatalf("tool %q schema missing property %q", tool, k)
+			}
+		}
+	}
+
+	// 2. Verify runtime passthrough into protocol.Request.Args for every review item.
+	checks := []struct {
+		name     string
+		tool     string
+		args     map[string]any
+		wantKeys []string
+	}{
+		{
+			name: "world_observe names/types/center",
+			tool: "world_observe",
+			args: map[string]any{
+				"names":  []any{"iron-ore", "copper-ore"},
+				"types":  []any{"resource", "tree"},
+				"center": map[string]any{"x": 10, "y": -5},
+			},
+			wantKeys: []string{"names", "types", "center"},
+		},
+		{
+			name: "blueprint_plan remove_ghosts dry_run/plan_id/names/positions/ghosts",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":        "remove_ghosts",
+				"dry_run":   true,
+				"plan_id":   "plan-42",
+				"names":     []any{"transport-belt"},
+				"positions": []any{map[string]any{"x": 1, "y": 2}},
+				"ghosts":    []any{map[string]any{"name": "inserter"}},
+			},
+			wantKeys: []string{"op", "dry_run", "plan_id", "names", "positions", "ghosts"},
+		},
+		{
+			name: "blueprint_plan find_buildable width/height/size",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":          "find_buildable",
+				"entity_name": "assembling-machine-2",
+				"width":       3,
+				"height":      3,
+				"size":        3,
+			},
+			wantKeys: []string{"op", "entity_name", "width", "height", "size"},
+		},
+		{
+			name: "blueprint_plan annotate tag/clear/ttl_ticks/radius/color/op",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":        "annotate",
+				"position":  map[string]any{"x": 4, "y": 8},
+				"text":      "iron-bus",
+				"tag":       "bus-1",
+				"clear":     false,
+				"ttl_ticks": 3600,
+				"radius":    2.5,
+				"color":     map[string]any{"r": 0, "g": 1, "b": 0, "a": 1},
+			},
+			wantKeys: []string{"op", "position", "text", "tag", "clear", "ttl_ticks", "radius", "color"},
+		},
+		{
+			name: "blueprint_plan queue_submit guards",
+			tool: "blueprint_plan",
+			args: map[string]any{
+				"op":                "queue_submit",
+				"steps":             []any{map[string]any{"action": "actor_move"}},
+				"expected_revision": 2,
+				"guards":            map[string]any{"min_health": 50},
+			},
+			wantKeys: []string{"steps", "expected_revision", "guards"},
+		},
+		{
+			name: "actor_claim reflex_enabled",
+			tool: "actor_claim",
+			args: map[string]any{
+				"actor_id":       "eng-2",
+				"reflex_enabled": true,
+			},
+			wantKeys: []string{"reflex_enabled"},
+		},
+		{
+			name: "actor_configure set_reflex reflex_enabled",
+			tool: "actor_configure",
+			args: map[string]any{
+				"op":             "set_reflex",
+				"reflex_enabled": false,
+			},
+			wantKeys: []string{"op", "reflex_enabled"},
+		},
+		{
+			name: "actor_configure space_travel silo_position",
+			tool: "actor_configure",
+			args: map[string]any{
+				"op":            "space_travel",
+				"travel_op":     "board_rocket",
+				"platform":      "vulcanus-express",
+				"silo_position": map[string]any{"x": 20, "y": -10},
+			},
+			wantKeys: []string{"op", "platform", "silo_position"},
+		},
+	}
+
+	for _, tc := range checks {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := callToolDirect(t, srv, tc.tool, tc.args)
+			res := decodeToolCallResult(t, resp)
+			if res.IsError {
+				t.Fatalf("unexpected error: %+v", res)
+			}
+			var env struct {
+				Data struct {
+					Args map[string]any `json:"args"`
+					Data struct {
+						Args map[string]any `json:"args"`
+					} `json:"data"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal([]byte(res.Content[0].Text), &env); err != nil {
+				t.Fatalf("decode response failed: %v (%s)", err, res.Content[0].Text)
+			}
+			gotArgs := env.Data.Args
+			if len(gotArgs) == 0 {
+				gotArgs = env.Data.Data.Args
+			}
+			for _, k := range tc.wantKeys {
+				if _, ok := gotArgs[k]; !ok {
+					t.Fatalf("missing forwarded key %q in mod args (got=%+v, raw=%s)", k, gotArgs, res.Content[0].Text)
+				}
+			}
+		})
+	}
+}
