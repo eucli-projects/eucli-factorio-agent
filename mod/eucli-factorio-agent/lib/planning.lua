@@ -184,8 +184,8 @@ local function handle_place_ghosts(rid, surface, force, args)
     local d = desired[i]
     if not kept_map[d.key] then
       local can_place = surface.can_place_entity({
-        name = "entity-ghost", inner_name = d.name, position = d.position,
-        direction = d.direction, force = force, build_check_type = defines.build_check_type.blueprint_ghost
+        name = d.name, position = d.position,
+        direction = d.direction, force = force, build_check_type = defines.build_check_type.manual_ghost
       })
       if not can_place and next(remove_units) ~= nil then
         local hits = surface.find_entities_filtered({ area = d.box })

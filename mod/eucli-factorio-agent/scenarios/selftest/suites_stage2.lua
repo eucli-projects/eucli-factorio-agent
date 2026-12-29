@@ -203,8 +203,9 @@ local function run_planning_ghosts_test(st, surface, force)
 
   H.record(st, "planning_place_ghosts_dryrun_stale_lock_and_remove_guard",
     dry_ok and lock_ok and diff_ok and stale_ok and rm_ok,
-    string.format("dry=%s lock=%s diff=%s stale=%s rm=%s",
-      tostring(dry_ok), tostring(lock_ok), tostring(diff_ok), tostring(stale_ok), tostring(rm_ok)))
+    string.format("dry=%s(%s) lock=%s diff=%s stale=%s rm=%s",
+      tostring(dry_ok), tostring(dry and dry.error and dry.error.code or "ok"),
+      tostring(lock_ok), tostring(diff_ok), tostring(stale_ok), tostring(rm_ok)))
 end
 
 local function run_advisors_and_decon_test(st, surface, force)
