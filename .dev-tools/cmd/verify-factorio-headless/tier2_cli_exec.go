@@ -51,6 +51,38 @@ type buildableCandidate struct {
 	Distance float64 `json:"distance"`
 }
 
+type worldOverviewData struct {
+	AsOfTick      uint64 `json:"as_of_tick"`
+	Surface       string `json:"surface"`
+	ChartedChunks int    `json:"charted_chunks"`
+	PlanetProfile struct {
+		MineableResources luaSlice[json.RawMessage] `json:"mineable_resources"`
+	} `json:"planet_profile"`
+}
+
+// waitForChartedOverview polls world_overview until Factorio's asynchronous force.chart
+// finishes charting the central chunks around the freshly claimed actors.
+func waitForChartedOverview(ctx context.Context, cfg tier2CLIConfig) (worldOverviewData, error) {
+	waitCtx, cancel := context.WithTimeout(ctx, cliChartReadyBudget)
+	defer cancel()
+
+	var last worldOverviewData
+	for {
+		var ov worldOverviewData
+		if err := execCLIRPC(waitCtx, cfg, &ov, "world", "overview", "--actor", "alpha", "--json"); err != nil {
+			return ov, err
+		}
+		last = ov
+		if ov.AsOfTick > 0 && ov.Surface == "nauvis" && len(ov.PlanetProfile.MineableResources) > 0 && ov.ChartedChunks >= cliMinChartedChunks {
+			return ov, nil
+		}
+		if err := waitCtxTimer(waitCtx, cliChartPollStep); err != nil {
+			return last, fmt.Errorf("world overview not ready before timeout (tick=%d surface=%q charted=%d resources=%d): %w",
+				last.AsOfTick, last.Surface, last.ChartedChunks, len(last.PlanetProfile.MineableResources), err)
+		}
+	}
+}
+
 func pickMoveAndGhostSites(cands []buildableCandidate, startPos point2D) (point2D, point2D) {
 	moveSite := cands[0].Center
 	bestDist := -1.0

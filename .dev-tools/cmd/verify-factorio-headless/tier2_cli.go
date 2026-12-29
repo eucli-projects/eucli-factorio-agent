@@ -11,9 +11,12 @@ import (
 )
 
 const (
-	cliCmdBudget       = 45 * time.Second
-	cliConflictExit    = 6
-	cliMoveMinDistance = 4.0
+	cliCmdBudget        = 45 * time.Second
+	cliChartReadyBudget = 15 * time.Second
+	cliChartPollStep    = 250 * time.Millisecond
+	cliMinChartedChunks = 9
+	cliConflictExit     = 6
+	cliMoveMinDistance  = 4.0
 )
 
 type tier2CLIConfig struct {
@@ -127,22 +130,12 @@ func cliCheckActorsAndPerception(ctx context.Context, cfg tier2CLIConfig, out *t
 	recordPass(cfg.stdout, &out.passed, "cli_actor_claim_and_list",
 		fmt.Sprintf("alpha(e=%d) beta(e=%d) total=%d", alpha.Epoch, beta.Epoch, len(listed.Actors)))
 
-	var ov struct {
-		AsOfTick      uint64 `json:"as_of_tick"`
-		Surface       string `json:"surface"`
-		PlanetProfile struct {
-			MineableResources []json.RawMessage `json:"mineable_resources"`
-		} `json:"planet_profile"`
-	}
-	if err := execCLIRPC(ctx, cfg, &ov, "world", "overview", "--actor", "alpha", "--json"); err != nil {
+	ov, err := waitForChartedOverview(ctx, cfg)
+	if err != nil {
 		return fmt.Errorf("world overview: %w", err)
 	}
-	if ov.AsOfTick == 0 || ov.Surface != "nauvis" || len(ov.PlanetProfile.MineableResources) == 0 {
-		return fmt.Errorf("world overview invalid: tick=%d surface=%q resources=%d",
-			ov.AsOfTick, ov.Surface, len(ov.PlanetProfile.MineableResources))
-	}
 	recordPass(cfg.stdout, &out.passed, "cli_world_overview",
-		fmt.Sprintf("surface=%s tick=%d resources=%d", ov.Surface, ov.AsOfTick, len(ov.PlanetProfile.MineableResources)))
+		fmt.Sprintf("surface=%s tick=%d charted=%d resources=%d", ov.Surface, ov.AsOfTick, ov.ChartedChunks, len(ov.PlanetProfile.MineableResources)))
 
 	var obs struct {
 		AsOfTick uint64 `json:"as_of_tick"`
@@ -160,8 +153,8 @@ func cliCheckActorsAndPerception(ctx context.Context, cfg tier2CLIConfig, out *t
 
 func cliCheckMovePlanAndAnnotate(ctx context.Context, cfg tier2CLIConfig, out *tier2CLIOutcome) (point2D, error) {
 	var found struct {
-		AsOfTick   uint64               `json:"as_of_tick"`
-		Candidates []buildableCandidate `json:"candidates"`
+		AsOfTick   uint64                       `json:"as_of_tick"`
+		Candidates luaSlice[buildableCandidate] `json:"candidates"`
 	}
 	findArgs := `{"entity_name":"stone-furnace","center":{"x":0,"y":0},"max_radius":24,"limit":12}`
 	if err := execCLIRPC(ctx, cfg, &found, "bp", "plan", "--actor", "alpha", "--op", "find_buildable", "--args-json", findArgs, "--json"); err != nil {

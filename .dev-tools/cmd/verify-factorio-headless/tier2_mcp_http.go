@@ -176,7 +176,7 @@ func mcpFindBuildableStdio(client *stdioMCPClient, entity string, center point2D
 		return nil, err
 	}
 	var out struct {
-		Candidates []buildableCandidate `json:"candidates"`
+		Candidates luaSlice[buildableCandidate] `json:"candidates"`
 	}
 	if err := json.Unmarshal(env.Data, &out); err != nil {
 		return nil, err
@@ -195,7 +195,7 @@ func mcpFindBuildableHTTP(ctx context.Context, client *httpMCPClient, entity str
 		return nil, err
 	}
 	var out struct {
-		Candidates []buildableCandidate `json:"candidates"`
+		Candidates luaSlice[buildableCandidate] `json:"candidates"`
 	}
 	if err := json.Unmarshal(env.Data, &out); err != nil {
 		return nil, err

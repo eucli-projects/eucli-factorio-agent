@@ -91,6 +91,28 @@ func TestWriteServerSettingsContract(t *testing.T) {
 	}
 }
 
+func TestLuaSliceDecodesEmptyObjectAndArray(t *testing.T) {
+	var emptyPayload struct {
+		Candidates luaSlice[buildableCandidate] `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(`{"candidates":{}}`), &emptyPayload); err != nil {
+		t.Fatalf("empty Lua table {} must decode cleanly: %v", err)
+	}
+	if len(emptyPayload.Candidates) != 0 {
+		t.Fatalf("expected 0 candidates, got %d", len(emptyPayload.Candidates))
+	}
+
+	var filledPayload struct {
+		Candidates luaSlice[buildableCandidate] `json:"candidates"`
+	}
+	if err := json.Unmarshal([]byte(`{"candidates":[{"center":{"x":4,"y":-2},"distance":4.5}]}`), &filledPayload); err != nil {
+		t.Fatalf("array payload decode failed: %v", err)
+	}
+	if len(filledPayload.Candidates) != 1 || filledPayload.Candidates[0].Center.X != 4 {
+		t.Fatalf("unexpected decoded candidates: %+v", filledPayload.Candidates)
+	}
+}
+
 func TestManagedProcessStopAfterExitDoesNotDeadlock(t *testing.T) {
 	cmd := exec.Command("go", "version")
 	proc, err := startManagedProcess(cmd)

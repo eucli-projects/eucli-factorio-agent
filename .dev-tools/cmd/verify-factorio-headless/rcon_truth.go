@@ -17,20 +17,24 @@ func dist2D(a, b point2D) float64 {
 	return math.Hypot(a.X-b.X, a.Y-b.Y)
 }
 
+type truthCharacter struct {
+	UnitNumber uint64  `json:"unit_number"`
+	X          float64 `json:"x"`
+	Y          float64 `json:"y"`
+	Force      string  `json:"force"`
+}
+
+type truthGhost struct {
+	GhostName string  `json:"ghost_name"`
+	X         float64 `json:"x"`
+	Y         float64 `json:"y"`
+}
+
 type engineTruthSnapshot struct {
-	Tick       uint64 `json:"tick"`
-	CheatMode  bool   `json:"cheat_mode"`
-	Characters []struct {
-		UnitNumber uint64  `json:"unit_number"`
-		X          float64 `json:"x"`
-		Y          float64 `json:"y"`
-		Force      string  `json:"force"`
-	} `json:"characters"`
-	Ghosts []struct {
-		GhostName string  `json:"ghost_name"`
-		X         float64 `json:"x"`
-		Y         float64 `json:"y"`
-	} `json:"ghosts"`
+	Tick       uint64                   `json:"tick"`
+	CheatMode  bool                     `json:"cheat_mode"`
+	Characters luaSlice[truthCharacter] `json:"characters"`
+	Ghosts     luaSlice[truthGhost]     `json:"ghosts"`
 }
 
 func verifyEngineTruth(ctx context.Context, client *rconProbeClient, expectedStart map[string]point2D, minTick uint64, stdout io.Writer) (int, error) {
@@ -53,24 +57,7 @@ func verifyEngineTruth(ctx context.Context, client *rconProbeClient, expectedSta
 		return 0, fmt.Errorf("decode actor_list: %w", err)
 	}
 
-	const truthLua = `local s = game.surfaces["nauvis"]
-local chars = {}
-for _, e in pairs(s.find_entities_filtered({name="character"})) do
-  if e.valid and e.player == nil then
-    chars[#chars+1] = {unit_number=e.unit_number, x=e.position.x, y=e.position.y, force=e.force.name}
-  end
-end
-local ghosts = {}
-for _, g in pairs(s.find_entities_filtered({type="entity-ghost"})) do
-  if g.valid then
-    ghosts[#ghosts+1] = {ghost_name=g.ghost_name, x=g.position.x, y=g.position.y}
-  end
-end
-local cheat = false
-for _, p in pairs(game.players) do
-  if p.valid and p.cheat_mode then cheat = true end
-end
-rcon.print(helpers.table_to_json({tick=game.tick, characters=chars, ghosts=ghosts, cheat_mode=cheat}))`
+	const truthLua = `local s=game.surfaces["nauvis"] local chars={} for _,e in pairs(s.find_entities_filtered({name="character"})) do if e.valid and e.player==nil then chars[#chars+1]={unit_number=e.unit_number,x=e.position.x,y=e.position.y,force=e.force.name} end end local ghosts={} for _,g in pairs(s.find_entities_filtered({type="entity-ghost"})) do if g.valid then ghosts[#ghosts+1]={ghost_name=g.ghost_name,x=g.position.x,y=g.position.y} end end local cheat=false for _,p in pairs(game.players) do if p.valid and p.cheat_mode then cheat=true end end rcon.print(helpers.table_to_json({tick=game.tick,characters=chars,ghosts=ghosts,cheat_mode=cheat}))`
 
 	var truth engineTruthSnapshot
 	if err := client.ExecLuaJSON(ctx, truthLua, &truth); err != nil {

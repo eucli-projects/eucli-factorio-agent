@@ -151,6 +151,23 @@ func dirExists(path string) bool {
 	return err == nil && st.IsDir()
 }
 
+// luaSlice unmarshals either a JSON array [...] or an empty Lua table {} produced by helpers.table_to_json.
+type luaSlice[T any] []T
+
+func (s *luaSlice[T]) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) || bytes.Equal(trimmed, []byte("{}")) {
+		*s = nil
+		return nil
+	}
+	var items []T
+	if err := json.Unmarshal(trimmed, &items); err != nil {
+		return err
+	}
+	*s = items
+	return nil
+}
+
 func trimTail(s string, maxChars int) string {
 	s = strings.TrimSpace(s)
 	if len(s) <= maxChars {
