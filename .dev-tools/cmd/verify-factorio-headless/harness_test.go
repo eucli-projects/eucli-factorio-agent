@@ -7,6 +7,9 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"io"
 	"net"
 	"os"
@@ -397,4 +400,54 @@ func writeMockRCONPacket(w io.Writer, id, pktType int32, body string) error {
 	copy(frame[12:12+len(body)], body)
 	_, err := w.Write(frame)
 	return err
+}
+
+func TestVerifyRealPNGBytesAndMCPSnapshotHelper(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 420, 420))
+	palette := []color.RGBA{
+		{R: 20, G: 30, B: 40, A: 255},
+		{R: 200, G: 120, B: 40, A: 255},
+		{R: 40, G: 180, B: 120, A: 255},
+		{R: 240, G: 220, B: 60, A: 255},
+	}
+	for y := 0; y < 420; y++ {
+		for x := 0; x < 420; x++ {
+			img.SetRGBA(x, y, palette[(x/20+y/20)%len(palette)])
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	w, h, colors, err := verifyRealPNGBytes(buf.Bytes())
+	if err != nil || w != 420 || h != 420 || colors < 4 {
+		t.Fatalf("expected valid PNG, got %dx%d colors=%d err=%v", w, h, colors, err)
+	}
+
+	// Flat/blank image must fail variance check.
+	flat := image.NewRGBA(image.Rect(0, 0, 420, 420))
+	var flatBuf bytes.Buffer
+	if err := png.Encode(&flatBuf, flat); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, _, err := verifyRealPNGBytes(flatBuf.Bytes()); err == nil {
+		t.Fatal("expected blank/flat PNG to fail verifyRealPNGBytes")
+	}
+
+	// Verify MCP dual-content verification helper.
+	res := mcpToolCallResult{
+		Content: []mcpContentItem{
+			{Type: "text", Text: `{"ok":true}`},
+			{Type: "image", MimeType: "image/png", Data: base64.StdEncoding.EncodeToString(buf.Bytes())},
+		},
+	}
+	env := mcpToolEnvelope{
+		OK:   true,
+		Tick: 100,
+		Data: json.RawMessage(`{"mode_used":"schematic","image_width":420,"image_height":420,"grid":true,"coords":true,"as_of_tick":100}`),
+	}
+	var passed int
+	if err := verifyMCPVisualSnapshot(res, env, "unit_snap", io.Discard, &passed); err != nil || passed != 1 {
+		t.Fatalf("verifyMCPVisualSnapshot failed: passed=%d err=%v", passed, err)
+	}
 }

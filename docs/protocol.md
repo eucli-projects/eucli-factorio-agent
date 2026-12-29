@@ -19,7 +19,7 @@
 - **失败回执**：`{ "v": 1, "rid": "<rid>", "ok": false, "tick": 12345, "error": { "code": "...", "message": "...", "effect": "not_happened|unknown|partial", "retriable": false, "details": {}, "hint": "..." } }`
 - **幂等与租约围栏**：写操作由外侧 WAL 预写账本与模组侧 `rid` 缓存双保险去重（同 `rid` 异载荷立即快败报 `IDEMPOTENCY_CLASH`）；多角色并发受 `actor_id + epoch` 租约围栏约束，杜绝跨代理越权操控。
 
-## 三、十六核心能力与绝对零作弊红线
+## 三、核心能力与绝对零作弊红线
 
-- **能力簇**：角色与会话（`actor_list`/`actor_claim`/`actor_release`/`actor_status`）、正交世界感知（`world_overview`/`world_observe`/`entity_inspect`）、物理执行与任务生命周期（`actor_move`/`actor_mine`/`actor_craft`/`actor_place`/`actor_transfer`/`actor_configure`/`actor_construct`/`actor_repair`/`actor_vehicle`/`space_travel`/`queue_submit`/`task_status`/`task_cancel`）、虚影规划与标注（`blueprint_plan`/`world_annotate`）、安全控制（`emergency_stop`/`emergency_reset`/`heartbeat`/`events_summary`/`events_poll`）。
-- **零作弊红线**：模组源码中严禁实现瞬移、凭空刷物、无视手长建造/挖掘、同步瞬挖或修改在飞 `cargo-pod.force`，由静态门禁 `verify-mod-static` 与无头真机场景自检持续守护。
+- **能力簇**：角色与会话（`actor_list`/`actor_claim`/`actor_release`/`actor_status`）、正交世界感知与双模视觉快照（`world_overview`/`world_observe`/`entity_inspect`/`world_visual_scene`/`world_screenshot`，CLI `world snapshot` 与 MCP 19 工具 `world_snapshot` 均支持 `mode=auto|schematic|native` 及默认网格线与世界坐标刻度）、物理执行与任务生命周期（`actor_move`/`actor_mine`/`actor_craft`/`actor_place`/`actor_transfer`/`actor_configure`/`actor_construct`/`actor_repair`/`actor_vehicle`/`space_travel`/`queue_submit`/`task_status`/`task_cancel`）、虚影规划与标注（`blueprint_plan`/`world_annotate`）、安全控制（`emergency_stop`/`emergency_reset`/`heartbeat`/`events_summary`/`events_poll`）。
+- **零作弊与迷雾红线**：模组源码中严禁实现瞬移、凭空刷物、无视手长建造/挖掘、同步瞬挖或修改在飞 `cargo-pod.force`，视觉感知严格遵守迷雾边界（未探明区块统一遮蔽为 `?`、未探明中心返回 `NOT_CHARTED`），由静态门禁 `verify-mod-static` 与无头真机场景自检持续守护。

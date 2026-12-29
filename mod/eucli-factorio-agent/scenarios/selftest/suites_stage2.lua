@@ -6,6 +6,7 @@
 -- natural-only deconstruction), world_annotate, queue_submit, and reflex.
 
 local H = require("helpers")
+local SV = require("suites_visual")
 
 local M = {}
 
@@ -326,6 +327,7 @@ function M.run_sync_and_start_queue(st)
   run_inspect_test(st, surface, force)
   run_planning_ghosts_test(st, surface, force)
   run_advisors_and_decon_test(st, surface, force)
+  SV.run_visual_tests(st, surface, force)
 
   -- Start test 7: scheduler queue_submit (expected_revision conflict + 4-step plan)
   local alpha_char = H.find_character_by_unit(surface, st.alpha_unit)

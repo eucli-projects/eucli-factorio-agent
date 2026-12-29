@@ -1,6 +1,6 @@
 package mcp
 
-// buildToolDefinitions returns the 18 golden sweet-spot MCP tool definitions
+// buildToolDefinitions returns the 19 golden sweet-spot MCP tool definitions
 // with concise, strong JSON Schemas designed to minimize prompt tokens while
 // preventing argument guesswork across models.
 func buildToolDefinitions() []ToolDefinition {
@@ -88,6 +88,33 @@ func buildToolDefinitions() []ToolDefinition {
 				"name":        strProp("辅助按实体原型名匹配"),
 				"radius":      numProp("按坐标匹配时的搜索半径"),
 				"fields":      strArrayProp("字段投影白名单"),
+			},
+			nil,
+		),
+		toolDef(
+			"world_snapshot",
+			"双模视觉快照（返回结构化元数据 + 原生 MCP image/png 图像块）：mode=auto（默认，配置图形端 script_output_dir 时优先原生游戏截图，无头服无缝回退纯 Go 工程俯视图，默认带网格线与坐标刻度）/ schematic / native。",
+			map[string]any{
+				"mode":              enumProp("快照模式：auto（默认自动双模）/ schematic（工程俯视图）/ native（强制游戏原生截图）", []string{"auto", "schematic", "native"}),
+				"actor_id":          strProp("视角角色 ID（默认会话角色）"),
+				"surface":           strProp("目标表面/星球名"),
+				"position":          posProp("视野中心坐标 {x, y}"),
+				"center":            posProp("视野中心坐标别名 {x, y}"),
+				"x":                 numProp("视野中心 X 坐标（与 y 成对）"),
+				"y":                 numProp("视野中心 Y 坐标（与 x 成对）"),
+				"area":              areaProp("矩形视野区域 {left_top, right_bottom}"),
+				"width":             intProp("俯视图宽度（格数，8..64，默认 32）"),
+				"height":            intProp("俯视图高度（格数，8..64，默认 32）"),
+				"radius":            numProp("正方形视野半宽快捷参数（等价 width=height=radius*2）"),
+				"tile_px":           intProp("每格像素尺寸（12..48，默认 24）"),
+				"grid":              boolProp("是否绘制网格线与 5 格主网格（默认 true）"),
+				"coords":            boolProp("是否绘制世界整数坐标刻度尺（默认 true）"),
+				"legend":            boolProp("是否绘制底部图例栏（默认 true）"),
+				"zoom":              numProp("native 模式缩放倍率（0.25..4.0，默认 1.0）"),
+				"resolution_x":      intProp("native 模式截图像素宽度（256..2048，默认 1024）"),
+				"resolution_y":      intProp("native 模式截图像素高度（256..2048，默认 1024）"),
+				"show_entity_info":  boolProp("native 模式是否开启 Alt 信息覆盖层（默认 true）"),
+				"script_output_dir": strProp("可选覆盖图形客户端 script-output 目录（用于 native/auto 模式）"),
 			},
 			nil,
 		),

@@ -6,6 +6,8 @@ import (
 
 	"eucli-factorio-agent/internal/calc"
 	"eucli-factorio-agent/internal/protocol"
+	"eucli-factorio-agent/internal/render"
+	"eucli-factorio-agent/internal/service"
 )
 
 func (s *Server) handleWorldOverview(ctx context.Context, args map[string]any) ToolCallResult {
@@ -57,6 +59,163 @@ func (s *Server) handleEntityInspect(ctx context.Context, args map[string]any) T
 		return s.errResult(err)
 	}
 	return s.okResult(resp.Data, resp.Tick, false)
+}
+
+func (s *Server) handleWorldSnapshot(ctx context.Context, args map[string]any) ToolCallResult {
+	opts, err := s.parseVisualSnapshotArgs(args)
+	if err != nil {
+		return s.errResult(err)
+	}
+	res, err := s.svc.CaptureVisualSnapshot(ctx, opts)
+	if err != nil {
+		return s.errResult(err)
+	}
+
+	meta := map[string]any{
+		"mode_requested": res.ModeRequested,
+		"mode_used":      res.ModeUsed,
+		"surface":        res.Surface,
+		"center":         res.Center,
+		"image_width":    res.ImageWidth,
+		"image_height":   res.ImageHeight,
+		"png_bytes":      len(res.PNGBytes),
+		"grid":           res.Grid,
+		"coords":         res.Coords,
+		"legend":         res.Legend,
+		"as_of_tick":     res.AsOfTick,
+	}
+	if res.FallbackReason != "" {
+		meta["fallback_reason"] = res.FallbackReason
+	}
+	if res.Origin != nil {
+		meta["origin"] = res.Origin
+	}
+	if res.WidthTiles > 0 {
+		meta["width_tiles"] = res.WidthTiles
+		meta["height_tiles"] = res.HeightTiles
+		meta["entity_count"] = res.EntityCount
+		meta["actor_count"] = res.ActorCount
+		meta["fog_tiles"] = res.FogTiles
+	}
+	if res.NativeRelPath != "" {
+		meta["native_rel_path"] = res.NativeRelPath
+	}
+	return buildImageToolResult(meta, res.AsOfTick, res.PNGBytes, DefaultMaxImageResultSize)
+}
+
+func (s *Server) parseVisualSnapshotArgs(args map[string]any) (service.VisualSnapshotOptions, error) {
+	opts := service.VisualSnapshotOptions{
+		ActorID:         s.resolveActorForRead(argString(args, "actor_id")),
+		Mode:            argString(args, "mode"),
+		Surface:         argString(args, "surface"),
+		ScriptOutputDir: argString(args, "script_output_dir"),
+	}
+	pos, err := extractOptionalSnapshotPos(args)
+	if err != nil {
+		return opts, err
+	}
+	opts.Position = pos
+
+	if area, ok, err := argMap(args, "area"); err != nil {
+		return opts, err
+	} else if ok {
+		opts.Area = area
+	}
+	if err := applySnapshotNumericArgs(&opts, args); err != nil {
+		return opts, err
+	}
+	if err := applySnapshotBoolArgs(&opts, args); err != nil {
+		return opts, err
+	}
+	return opts, nil
+}
+
+func extractOptionalSnapshotPos(args map[string]any) (*render.Point, error) {
+	if _, hasPos := args["position"]; hasPos {
+		m, ok, err := extractPosition(args)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return &render.Point{X: m["x"].(float64), Y: m["y"].(float64)}, nil
+	}
+	if c, ok, err := argMap(args, "center"); err != nil {
+		return nil, err
+	} else if ok {
+		m, okPos, errPos := extractPosition(map[string]any{"position": c})
+		if errPos != nil || !okPos {
+			return nil, errPos
+		}
+		return &render.Point{X: m["x"].(float64), Y: m["y"].(float64)}, nil
+	}
+	m, ok, err := extractPosition(args)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return &render.Point{X: m["x"].(float64), Y: m["y"].(float64)}, nil
+}
+
+func applySnapshotNumericArgs(opts *service.VisualSnapshotOptions, args map[string]any) error {
+	intTargets := []struct {
+		key string
+		dst *int
+	}{
+		{"width", &opts.Width},
+		{"height", &opts.Height},
+		{"tile_px", &opts.TilePixels},
+		{"resolution_x", &opts.ResolutionX},
+		{"resolution_y", &opts.ResolutionY},
+	}
+	for _, item := range intTargets {
+		v, ok, err := argInt(args, item.key)
+		if err != nil {
+			return err
+		}
+		if ok {
+			if v <= 0 {
+				return invalidArgRPCError(fmt.Sprintf("参数 %q 必须是正整数", item.key))
+			}
+			*item.dst = v
+		}
+	}
+	if r, ok, err := argFloat(args, "radius"); err != nil {
+		return err
+	} else if ok {
+		if r <= 0 {
+			return invalidArgRPCError("参数 \"radius\" 必须是正数")
+		}
+		opts.Radius = r
+	}
+	if z, ok, err := argFloat(args, "zoom"); err != nil {
+		return err
+	} else if ok {
+		if z <= 0 {
+			return invalidArgRPCError("参数 \"zoom\" 必须是正数")
+		}
+		opts.Zoom = z
+	}
+	return nil
+}
+
+func applySnapshotBoolArgs(opts *service.VisualSnapshotOptions, args map[string]any) error {
+	boolTargets := []struct {
+		key string
+		dst **bool
+	}{
+		{"grid", &opts.ShowGrid},
+		{"coords", &opts.ShowCoords},
+		{"legend", &opts.ShowLegend},
+		{"show_entity_info", &opts.ShowAltMode},
+	}
+	for _, item := range boolTargets {
+		v, ok, err := argBool(args, item.key)
+		if err != nil {
+			return err
+		}
+		if ok {
+			*item.dst = render.BoolPtr(v)
+		}
+	}
+	return nil
 }
 
 func (s *Server) handleBlueprintPlan(ctx context.Context, args map[string]any) ToolCallResult {

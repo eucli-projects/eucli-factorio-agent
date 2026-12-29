@@ -50,6 +50,9 @@ func runTier2CLISuite(ctx context.Context, cfg tier2CLIConfig) (tier2CLIOutcome,
 	if err != nil {
 		return out, err
 	}
+	if err := cliCheckVisualSnapshot(ctx, cfg, &out); err != nil {
+		return out, err
+	}
 	if err := cliCheckSafetyRedLines(ctx, cfg, &out, ghostSite); err != nil {
 		return out, err
 	}

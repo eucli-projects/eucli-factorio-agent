@@ -18,6 +18,7 @@ type ServerProfile struct {
 	RCONPassword     string `json:"rconPassword"`
 	AllowRemote      bool   `json:"allowRemote,omitempty"`
 	DefaultActor     string `json:"defaultActor,omitempty"`
+	ScriptOutputDir  string `json:"scriptOutputDir,omitempty"`
 	ConnectTimeoutMs int    `json:"connectTimeoutMs,omitempty"`
 	RPCTimeoutMs     int    `json:"rpcTimeoutMs,omitempty"`
 	IdleTimeoutMs    int    `json:"idleTimeoutMs,omitempty"`

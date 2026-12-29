@@ -147,6 +147,7 @@ var expectedToolNames = []string{
 	"world_overview",
 	"world_observe",
 	"entity_inspect",
+	"world_snapshot",
 	"actor_move",
 	"actor_mine",
 	"actor_craft",

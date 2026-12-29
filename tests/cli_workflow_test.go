@@ -340,3 +340,124 @@ func TestContractCLIOfflineBlueprintCalcAndProtoWorkflow(t *testing.T) {
 		t.Fatalf("offline proto recipe failed: code=%d out=%q err=%q", code, out, errOut)
 	}
 }
+
+func TestContractCLIWorldSnapshotDualModeAndScriptOutputDir(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "snap-data")
+	t.Setenv(identity.ServerEnvVar, "")
+	_ = os.Unsetenv(identity.ServerEnvVar)
+	t.Setenv(identity.ActorEnvVar, "")
+	_ = os.Unsetenv(identity.ActorEnvVar)
+
+	scenePayload := map[string]any{
+		"surface":       "nauvis",
+		"force":         "player",
+		"as_of_tick":    555,
+		"world_rev":     4,
+		"center":        map[string]any{"x": 0, "y": 0},
+		"origin":        map[string]any{"x": -8, "y": -8},
+		"width":         16,
+		"height":        16,
+		"charted_tiles": 256,
+		"fog_tiles":     0,
+		"tiles": []string{
+			"................", "................", "................", "................",
+			"................", "................", "................", "................",
+			"................", "................", "................", "................",
+			"................", "................", "................", "................",
+		},
+		"entities":       map[string]any{},
+		"reserved_slots": map[string]any{},
+		"actors": []any{
+			map[string]any{"actor_id": "alpha", "position": map[string]any{"x": 0.5, "y": 0.5}, "unit_number": 1},
+		},
+	}
+
+	srv := startWorkflowMockServer(t, "snap-pass", func(req protocol.Request) (protocol.Response, bool) {
+		switch req.Action {
+		case protocol.ActionWorldVisualScene:
+			return wfOK(req.RID, 555, scenePayload), false
+		default:
+			return wfOK(req.RID, 555, map[string]any{}), false
+		}
+	})
+
+	// 1. Add server without script-output-dir, run `world snapshot --mode auto --out <tmp> --include-base64 --json`.
+	code, out, errOut := runCLI([]string{
+		"--data-dir", dataDir, "--json",
+		"config", "server", "add", "local",
+		"--host", srv.host, "--port", strconv.Itoa(srv.port),
+		"--password", "snap-pass",
+	}, "")
+	if code != exitcode.OK {
+		t.Fatalf("config server add failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+
+	outPNG := filepath.Join(t.TempDir(), "nested", "snap.png")
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--actor", "alpha", "--json",
+		"world", "snapshot", "--mode", "auto", "--width", "16", "--height", "16",
+		"--out", outPNG, "--include-base64",
+	}, "")
+	if code != exitcode.OK {
+		t.Fatalf("world snapshot --mode auto failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	var env struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			OutPath     string `json:"out_path"`
+			ModeUsed    string `json:"mode_used"`
+			ImageWidth  int    `json:"image_width"`
+			ImageHeight int    `json:"image_height"`
+			PNGBytes    int    `json:"png_bytes"`
+			Grid        bool   `json:"grid"`
+			Coords      bool   `json:"coords"`
+			AsOfTick    uint64 `json:"as_of_tick"`
+			ImageBase64 string `json:"image_base64"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil || !env.OK {
+		t.Fatalf("invalid snapshot JSON envelope: err=%v raw=%s", err, out)
+	}
+	if env.Data.ModeUsed != "schematic" || !env.Data.Grid || !env.Data.Coords || env.Data.AsOfTick != 555 || env.Data.ImageBase64 == "" {
+		t.Fatalf("unexpected CLI snapshot metadata: %+v", env.Data)
+	}
+	diskBytes, err := os.ReadFile(outPNG)
+	if err != nil || len(diskBytes) != env.Data.PNGBytes || len(diskBytes) < 100 {
+		t.Fatalf("expected written PNG file at %q (len=%d err=%v)", outPNG, len(diskBytes), err)
+	}
+
+	// 2. Explicit --mode native without script-output-dir fails cleanly with NATIVE_SCREENSHOT_UNAVAILABLE (exit 4).
+	code, out, _ = runCLI([]string{
+		"--data-dir", dataDir, "--actor", "alpha", "--json",
+		"world", "snapshot", "--mode", "native",
+	}, "")
+	if code != exitcode.SourceFailed || !strings.Contains(out, protocol.ErrNativeUnavailable) {
+		t.Fatalf("expected exit 4 + NATIVE_SCREENSHOT_UNAVAILABLE, got code=%d out=%q", code, out)
+	}
+
+	// 3. Omitting --out writes inside <dataDir>/snapshots/snapshot-<tick>.png without polluting CWD.
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--actor", "alpha", "--json",
+		"world", "snapshot", "--mode", "schematic", "--grid=false", "--coords=false",
+	}, "")
+	if code != exitcode.OK {
+		t.Fatalf("world snapshot default out path failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+	defaultOut := filepath.Join(dataDir, "snapshots", "snapshot-555.png")
+	if _, err := os.Stat(defaultOut); err != nil {
+		t.Fatalf("expected default snapshot under dataDir at %q, err=%v", defaultOut, err)
+	}
+
+	// 4. config server add --script-output-dir persists cleanly.
+	scriptDir := filepath.Join(t.TempDir(), "script-output")
+	code, out, errOut = runCLI([]string{
+		"--data-dir", dataDir, "--json",
+		"config", "server", "add", "local",
+		"--host", srv.host, "--port", strconv.Itoa(srv.port),
+		"--password", "snap-pass",
+		"--script-output-dir", scriptDir,
+	}, "")
+	if code != exitcode.OK || !strings.Contains(out, "scriptOutputDir") {
+		t.Fatalf("config server add --script-output-dir failed: code=%d out=%q err=%q", code, out, errOut)
+	}
+}

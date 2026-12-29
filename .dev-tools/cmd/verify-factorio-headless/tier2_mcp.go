@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-const expectedMCPToolCount = 18
+const expectedMCPToolCount = 19
 
 type tier2MCPConfig struct {
 	mcpBin        string
@@ -189,6 +189,18 @@ func stdioHandshakeAndSetup(client *stdioMCPClient, stdout io.Writer, passed *in
 		return err
 	}
 	recordPass(stdout, passed, "mcp_stdio_claim_and_perception", "alpha claimed + overview/observe/status ok")
+
+	snapRes, snapEnv, err := mustStdioToolOK(client, "world_snapshot", map[string]any{
+		"mode":   "auto",
+		"width":  24,
+		"height": 24,
+	})
+	if err != nil {
+		return err
+	}
+	if err := verifyMCPVisualSnapshot(snapRes, snapEnv, "mcp_world_snapshot_image", stdout, passed); err != nil {
+		return err
+	}
 	return nil
 }
 
