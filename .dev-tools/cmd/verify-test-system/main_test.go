@@ -19,7 +19,7 @@ func TestSelfRepoPassesMetaAuditCleanly(t *testing.T) {
 	errBuf.Reset()
 	code := run([]string{"--root", "../../..", "--json"}, &out, &errBuf)
 	if code != 0 {
-		t.Fatalf("eucli-test-base itself MUST pass verify-test-system cleanly (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
+		t.Fatalf("repository itself MUST pass verify-test-system cleanly (code=%d):\n%s\n%s", code, out.String(), errBuf.String())
 	}
 }
 

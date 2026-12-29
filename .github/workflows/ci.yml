@@ -5,13 +5,17 @@ on:
   push:
     branches:
       - main
-    paths-ignore:
-      - '**/*.md'
+    paths:
+      - '**'
+      - '!**/*.md'
+      - 'docs/*.md'
   pull_request:
     branches:
       - main
-    paths-ignore:
-      - '**/*.md'
+    paths:
+      - '**'
+      - '!**/*.md'
+      - 'docs/*.md'
 
 permissions:
   contents: read
@@ -37,7 +41,7 @@ jobs:
       - name: Setup Go
         uses: actions/setup-go@v7
         with:
-          go-version-file: .dev-tools/go.mod
+          go-version-file: go.mod
 
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@v9
@@ -140,4 +144,75 @@ jobs:
 
       - name: Run Go race detector (Linux)
         if: runner.os == 'Linux'
-        run: go -C .dev-tools test -race -count=1 ./...
+        run: |
+          go test -race -count=1 ./...
+          go -C .dev-tools test -race -count=1 ./...
+
+      - name: Verify cross-platform CLI & MCP builds (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp_out="$(mktemp -d)"
+          trap 'rm -rf "$tmp_out"' EXIT
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio.exe" ./cmd/efactorio
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-amd64" ./cmd/efactorio
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-arm64" ./cmd/efactorio
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-mcp.exe" ./cmd/efactorio-mcp
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-mcp-amd64" ./cmd/efactorio-mcp
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -o "${tmp_out}/efactorio-mcp-arm64" ./cmd/efactorio-mcp
+          "${tmp_out}/efactorio-amd64" --version
+          "${tmp_out}/efactorio-mcp-amd64" --version
+
+  factorio-headless-2-1:
+    name: Factorio 2.1.28 Headless Real-Engine Verification (Linux)
+    runs-on: ubuntu-latest
+    env:
+      FACTORIO_VERSION: "2.1.28"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Cache official Factorio 2.1.28 Linux headless server
+        id: cache-factorio
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/factorio-headless-2.1.28
+          key: factorio-headless-linux-${{ env.FACTORIO_VERSION }}-v1
+
+      - name: Download official Factorio 2.1.28 Linux headless server (with Space Age data)
+        if: steps.cache-factorio.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}"
+          mkdir -p "$dest"
+          archive="${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}.tar.xz"
+          curl -fsSL "https://factorio.com/get-download/${FACTORIO_VERSION}/headless/linux64" -o "$archive"
+          tar -xJf "$archive" -C "$dest" --strip-components=1
+          rm -f "$archive"
+
+      - name: Verify headless server binary and Space Age data
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}/bin/x64/factorio"
+          test -x "$bin"
+          "$bin" --version
+          test -d "${RUNNER_TEMP}/factorio-headless-${FACTORIO_VERSION}/data/space-age"
+
+      - name: Run Tier 1 native Factorio 2.1.28 --test-scenario verification
+        shell: bash
+        env:
+          EUCLI_FACTORIO_BIN: ${{ runner.temp }}/factorio-headless-2.1.28/bin/x64/factorio
+          EUCLI_FACTORIO_REQUIRE: "1"
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./cmd/verify-factorio-headless --root .. --tier 1 --require

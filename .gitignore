@@ -15,4 +15,7 @@ dist/
 *.out
 coverage.*
 
-# === Overlay (App Template): 叠加具体应用形态模板后在下方追加 ===
+# === Overlay (eucli-factorio-agent): CLI 构建产物与便携运行数据目录 ===
+/efactorio.exe
+/eucli-cli
+efactorio-data/
