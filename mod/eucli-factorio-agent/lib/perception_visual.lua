@@ -6,6 +6,7 @@ local proto = require("lib.protocol")
 local guards = require("lib.guards")
 local pindex = require("lib.perception_index")
 local pinspect = require("lib.perception_inspect")
+local actor_markers = require("lib.actor_markers")
 
 local M = {}
 
@@ -196,7 +197,13 @@ local function collect_actors(surface, force, x1, y1, x2, y2)
     if ch and ch.valid and ch.surface == surface then
       local p = ch.position
       if p.x >= x1 and p.x < x2 + 1 and p.y >= y1 and p.y < y2 + 1 and guards.is_pos_charted(force, surface, p) then
-        actors[#actors + 1] = { actor_id = rec.actor_id, position = util.round_pos(p, 2), unit_number = ch.unit_number }
+        actors[#actors + 1] = {
+          actor_id = rec.actor_id,
+          display_name = actor_markers.resolve_display_name(rec),
+          label = actor_markers.format_label(rec),
+          position = util.round_pos(p, 2),
+          unit_number = ch.unit_number
+        }
       end
     end
   end

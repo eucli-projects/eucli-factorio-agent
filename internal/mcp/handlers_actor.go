@@ -41,7 +41,7 @@ func (s *Server) handleActorClaim(ctx context.Context, args map[string]any) Tool
 		return s.okResult(resp.Data, resp.Tick, true)
 	}
 
-	modArgs := copyKeys(args, "force", "surface", "position", "heartbeat_timeout_ticks", "reflex_enabled")
+	modArgs := copyKeys(args, "force", "surface", "position", "heartbeat_timeout_ticks", "reflex_enabled", "display_name", "color", "show_ai_tag")
 	resp, err := s.svc.ClaimActor(ctx, actorID, modArgs)
 	if err != nil {
 		return s.errResult(err)
@@ -250,11 +250,11 @@ func (s *Server) handleEmergencySwitch(ctx context.Context, op string, args map[
 
 func routeConfigureOp(op string, args map[string]any) (string, map[string]any, int, error) {
 	switch op {
-	case "set_recipe", "rotate", "set_filter", "wire_connect", "wire_disconnect", "deconstruct", "research_queue", "set_reflex":
+	case "set_recipe", "rotate", "set_filter", "wire_connect", "wire_disconnect", "deconstruct", "research_queue", "set_reflex", "set_profile":
 		modArgs := copyKeys(args,
 			"op", "unit_number", "position", "name", "surface", "recipe", "quality",
 			"reverse", "index", "filter", "wire", "target_unit_number", "target_position", "target_name",
-			"technology", "cancel", "reflex_enabled", "allow_foreign_building",
+			"technology", "cancel", "reflex_enabled", "display_name", "clear_display_name", "color", "show_ai_tag", "allow_foreign_building",
 		)
 		return protocol.ActionActorConfigure, modArgs, 0, nil
 	case "construct":

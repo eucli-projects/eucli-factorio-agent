@@ -173,7 +173,9 @@ function M.handle_say(rid, req, rec)
   local opt, err = parse_say_args(rid, type(req.args) == "table" and req.args or {})
   if err then return err end
   local col = type(rec.color) == "table" and rec.color or actor_markers.default_color(rec.actor_id)
-  local formatted = "[AI] " .. tostring(rec.actor_id) .. ": " .. opt.clean_msg
+  local display_name = actor_markers.resolve_display_name(rec)
+  local label = actor_markers.format_label(rec)
+  local formatted = label .. ": " .. opt.clean_msg
   local char = rec.character
   local char_alive = char ~= nil and char.valid
   if opt.scope == "force" then
@@ -192,11 +194,13 @@ function M.handle_say(rid, req, rec)
   end
   local target_out = (opt.scope == "player" and opt.target_p) and opt.target_p.name or nil
   events.push_actor(rec.actor_id, "actor_said", {
-    actor_id = rec.actor_id, scope = opt.scope, target_player = target_out,
+    actor_id = rec.actor_id, display_name = display_name, label = label,
+    scope = opt.scope, target_player = target_out,
     message = opt.clean_msg, bubble_shown = bubble_shown
   })
   return proto.make_ok(rid, {
-    actor_id = rec.actor_id, scope = opt.scope, target_player = target_out,
+    actor_id = rec.actor_id, display_name = display_name, label = label,
+    scope = opt.scope, target_player = target_out,
     message = opt.clean_msg, bubble_shown = bubble_shown, bubble_id = bubble_id,
     bubble_ticks = bubble_shown and opt.bubble_ticks or 0, as_of_tick = game.tick
   })

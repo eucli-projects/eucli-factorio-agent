@@ -65,6 +65,11 @@ function M.handle_claim(rid, req)
     return proto.make_err(rid, "INVALID_ARGUMENT", "actor_id must match [a-zA-Z0-9_-]{1,32}", "not_happened", false)
   end
 
+  local _, prof_code, prof_err = actor_markers.validate_profile_args(args, false)
+  if prof_err then
+    return proto.make_err(rid, prof_code or "INVALID_ARGUMENT", prof_err, "not_happened", false)
+  end
+
   local rec = storage.agents[actor_id]
   local created = false
   if not rec then
@@ -114,11 +119,16 @@ function M.handle_claim(rid, req)
     end
   end
   reflex.configure(rec, args)
-  actor_markers.attach_actor(rec, args.color)
+  actor_markers.apply_profile(rec, args, false)
+  actor_markers.attach_actor(rec)
 
+  local mstat = actor_markers.status(rec)
   events.push_actor(actor_id, "actor_claimed", { epoch = rec.epoch, created = created })
   return proto.make_ok(rid, {
     actor_id = actor_id,
+    display_name = mstat.display_name,
+    label = mstat.label,
+    show_ai_tag = mstat.show_ai_tag,
     epoch = rec.epoch,
     created = created,
     alive = body.is_alive(rec),
@@ -127,7 +137,7 @@ function M.handle_claim(rid, req)
     surface = rec.surface,
     position = body.is_alive(rec) and util.round_pos(rec.character.position, 2) or util.round_pos(rec.position, 2),
     reflex = reflex.status(rec),
-    markers = actor_markers.status(rec)
+    markers = mstat
   })
 end
 
@@ -173,6 +183,9 @@ function M.handle_list(rid)
     local rec = storage.agents[ids[i]]
     list[#list + 1] = {
       actor_id = rec.actor_id,
+      display_name = actor_markers.resolve_display_name(rec),
+      label = actor_markers.format_label(rec),
+      show_ai_tag = actor_markers.show_ai_tag(rec),
       epoch = rec.epoch,
       force = rec.force,
       surface = body.is_alive(rec) and rec.character.surface.name or rec.surface,
@@ -226,8 +239,12 @@ function M.handle_status(rid, req)
       crafting[#crafting + 1] = { recipe = entry.recipe, count = entry.count, prerequisite = entry.prerequisite == true }
     end
   end
+  local mstat = actor_markers.status(rec)
   return proto.make_ok(rid, {
     actor_id = rec.actor_id,
+    display_name = mstat.display_name,
+    label = mstat.label,
+    show_ai_tag = mstat.show_ai_tag,
     epoch = rec.epoch,
     alive = alive,
     force = rec.force,
@@ -250,7 +267,7 @@ function M.handle_status(rid, req)
     last_heartbeat_tick = rec.last_heartbeat_tick,
     heartbeat_timeout_ticks = rec.heartbeat_timeout_ticks or 0,
     reflex = reflex.status(rec),
-    markers = actor_markers.status(rec),
+    markers = mstat,
     travel = space_travel.status(rec),
     active_task = rec.active_task and {
       task_id = rec.active_task.task_id,

@@ -23,9 +23,10 @@ func printActorHelp(w io.Writer, b string) {
 
 用法:
   %s actor list
-  %s actor claim <actor_id> [--force F] [--surface S] [--x X --y Y] [--heartbeat-timeout-ticks N] [--reflex-enabled=true|false]
+  %s actor claim <actor_id> [--force F] [--surface S] [--x X --y Y] [--heartbeat-timeout-ticks N] [--reflex-enabled=true|false] [--display-name <TEXT> | --display-name-file <PATH|->] [--color <NAME|R,G,B>] [--show-ai-tag=true|false]
   %s actor release [--actor <ID>] [--epoch <N>] [--destroy]
   %s actor status [--actor <ID>]
+  %s actor profile [--display-name <TEXT> | --display-name-file <PATH|->] [--clear-display-name] [--color <NAME|R,G,B>] [--show-ai-tag=true|false] [--args-json <JSON> | --args-file <PATH|->]
   %s actor move --x <X> --y <Y> [--radius R] [--wait-ms N] [--rid ID] [--args-json <JSON> | --args-file <PATH|->]
   %s actor mine [--x X --y Y] [--name N] [--type T] [--unit-number U] [--count C] [--radius R] [--args-json <JSON> | --args-file <PATH|->]
   %s actor craft --recipe <R> [--count C] [--args-json <JSON> | --args-file <PATH|->]
@@ -38,7 +39,7 @@ func printActorHelp(w io.Writer, b string) {
   %s actor space-travel --op status|board_rocket|land_on_planet [--args-json <JSON> | --args-file <PATH|->]
   %s actor say [<message> | --message <TEXT> | --message-file <PATH|->] [--scope force|global|player] [--player <NAME>] [--bubble=true|false] [--bubble-ticks N]
 
-actor configure 支持的 8 个 op（--args-json / --args-file）:
+actor configure 支持的 9 个 op（--args-json / --args-file）:
   research_queue   {"op":"research_queue","technology":"<tech>"} 或 {"op":"research_queue","cancel":true}（全图可用，无需靠近实验室）
   set_recipe       {"op":"set_recipe","unit_number":<U>,"recipe":"<R>"[,"quality":"<Q>"]}（亦支持 position）
   rotate           {"op":"rotate","unit_number":<U>[,"reverse":true]}
@@ -47,13 +48,14 @@ actor configure 支持的 8 个 op（--args-json / --args-file）:
   wire_disconnect  同 wire_connect，断开指定红/绿电路连线
   deconstruct      {"op":"deconstruct","unit_number":<U>[,"allow_foreign_building":true]}
   set_reflex       {"op":"set_reflex","reflex_enabled":true|false}（全图可用，开关物理反射保护）
+  set_profile      {"op":"set_profile","display_name":"<名称>","clear_display_name":false,"color":"coral|{r,g,b}","show_ai_tag":true}（全图可用，仅修改展示名/配色/[AI]前缀，绝不改动底层 actor_id）
 
 常用 JSON 扩展字段（经 --args-json / --args-file 合并）:
   mine             allow_foreign_building:true（显式允许拆除他人建筑）
   place            step（line 步进格距）、line_direction（延伸方向）、as_of_tick（脏格乐观锁）
   transfer         allow_base_supply:true（显式允许从受保护主基地物资箱取物）
   space-travel     silo_position（发射井坐标 {x,y}）、platform / platform_index（目标太空平台）
-`, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b)
+`, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b, b)
 }
 
 func printWorldHelp(w io.Writer, b string) {

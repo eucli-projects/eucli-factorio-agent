@@ -21,6 +21,7 @@ func TestActorConfigureHelpAndGuideParity(t *testing.T) {
 		"wire_disconnect",
 		"deconstruct",
 		"set_reflex",
+		"set_profile",
 	}
 
 	for _, args := range [][]string{{"help", "actor"}, {"actor", "--help"}} {
@@ -51,6 +52,8 @@ func TestActorConfigureHelpAndGuideParity(t *testing.T) {
 	}
 	for _, want := range []string{
 		`"op":"research_queue"`,
+		`"op":"set_profile"`,
+		"actor profile",
 		"actor vehicle",
 		"actor transfer",
 		"world annotate",
@@ -71,8 +74,10 @@ func TestSubcommandHelpFlagsParity(t *testing.T) {
 	if code != exitcode.OK {
 		t.Fatalf("root --help failed: %d", code)
 	}
-	if !strings.Contains(rootOut, "vehicle") {
-		t.Fatalf("root --help actor summary missing vehicle:\n%s", rootOut)
+	for _, want := range []string{"vehicle", "profile"} {
+		if !strings.Contains(rootOut, want) {
+			t.Fatalf("root --help actor summary missing %q:\n%s", want, rootOut)
+		}
 	}
 
 	checks := []struct {
@@ -82,6 +87,13 @@ func TestSubcommandHelpFlagsParity(t *testing.T) {
 		{
 			sub: "actor",
 			tokens: []string{
+				"actor profile",
+				"--display-name",
+				"--display-name-file",
+				"--clear-display-name",
+				"--color",
+				"--show-ai-tag",
+				"set_profile",
 				"actor vehicle",
 				"--acceleration",
 				"--steering",
@@ -429,5 +441,183 @@ func TestNewAndPatchedCLICommandsBehavior(t *testing.T) {
 	}
 	if len(srv.Requests()) != reqsBeforeBad {
 		t.Fatalf("invalid CLI invocations must fail fast before RCON (before=%d after=%d)", reqsBeforeBad, len(srv.Requests()))
+	}
+}
+
+func TestActorProfileAndClaimDisplayFlags(t *testing.T) {
+	dataDir := filepath.Join(t.TempDir(), "profile-data")
+	srv := startMockFactorioRCON(t, "profile-pass", func(req protocol.Request) (protocol.Response, bool) {
+		return defaultMockResponse(req), false
+	})
+	addMockServer(t, dataDir, "local", srv, "--default-actor", "alpha")
+
+	nameFile := filepath.Join(t.TempDir(), "display-name.txt")
+	if err := os.WriteFile(nameFile, []byte("铁匠晶晶\r\n"), 0o644); err != nil {
+		t.Fatalf("write display-name file: %v", err)
+	}
+
+	validCases := []struct {
+		name      string
+		args      []string
+		stdin     string
+		wantAct   string
+		checkArgs func(t *testing.T, req protocol.Request)
+	}{
+		{
+			name:    "actor profile inline display-name preset color and show-ai-tag false",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--display-name", "Smith-01", "--color", "coral", "--show-ai-tag=false"},
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["op"] != "set_profile" || req.Args["display_name"] != "Smith-01" || req.Args["color"] != "coral" || req.Args["show_ai_tag"] != false {
+					t.Fatalf("unexpected profile args: %+v", req.Args)
+				}
+			},
+		},
+		{
+			name:    "actor profile display-name-file from stdin with Chinese UTF-8",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--display-name-file", "-", "--show-ai-tag=true"},
+			stdin:   "  锻造小龙 \r\n",
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["op"] != "set_profile" || req.Args["display_name"] != "锻造小龙" || req.Args["show_ai_tag"] != true {
+					t.Fatalf("unexpected stdin profile args: %+v", req.Args)
+				}
+			},
+		},
+		{
+			name:    "actor profile display-name-file from disk and RGB color",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--display-name-file", nameFile, "--color", "255,128,64"},
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["op"] != "set_profile" || req.Args["display_name"] != "铁匠晶晶" {
+					t.Fatalf("unexpected file profile args: %+v", req.Args)
+				}
+				col, _ := req.Args["color"].(map[string]any)
+				if col["r"] != float64(255) || col["g"] != float64(128) || col["b"] != float64(64) {
+					t.Fatalf("unexpected RGB color map: %+v", req.Args["color"])
+				}
+			},
+		},
+		{
+			name:    "actor profile RGBA color",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--color", "0.2,0.8,0.4,0.9"},
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				col, _ := req.Args["color"].(map[string]any)
+				if col["r"] != float64(0.2) || col["g"] != float64(0.8) || col["b"] != float64(0.4) || col["a"] != float64(0.9) {
+					t.Fatalf("unexpected RGBA color map: %+v", req.Args["color"])
+				}
+			},
+		},
+		{
+			name:    "actor profile clear-display-name",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--clear-display-name"},
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["op"] != "set_profile" || req.Args["clear_display_name"] != true {
+					t.Fatalf("unexpected clear profile args: %+v", req.Args)
+				}
+			},
+		},
+		{
+			name:    "actor profile explicit empty display-name clears to actor_id",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--display-name", ""},
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["op"] != "set_profile" || req.Args["display_name"] != "" {
+					t.Fatalf("unexpected empty display_name args: %+v", req.Args)
+				}
+			},
+		},
+		{
+			name:    "actor profile via args-json",
+			args:    []string{"--data-dir", dataDir, "--epoch", "5", "--json", "actor", "profile", "--args-json", `{"display_name":"矿工一号","color":"emerald","show_ai_tag":false}`},
+			wantAct: protocol.ActionActorConfigure,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["op"] != "set_profile" || req.Args["display_name"] != "矿工一号" || req.Args["color"] != "emerald" || req.Args["show_ai_tag"] != false {
+					t.Fatalf("unexpected args-json profile args: %+v", req.Args)
+				}
+			},
+		},
+		{
+			name:    "actor claim with display-name color and show-ai-tag",
+			args:    []string{"--data-dir", dataDir, "--json", "actor", "claim", "alpha", "--display-name", "铁匠晶晶", "--color", "sky", "--show-ai-tag=false"},
+			wantAct: protocol.ActionActorClaim,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["display_name"] != "铁匠晶晶" || req.Args["color"] != "sky" || req.Args["show_ai_tag"] != false {
+					t.Fatalf("unexpected claim display args: %+v", req.Args)
+				}
+			},
+		},
+		{
+			name:    "actor claim with display-name-file stdin and RGB color",
+			args:    []string{"--data-dir", dataDir, "--json", "actor", "claim", "alpha", "--display-name-file", "-", "--color", "10,20,30"},
+			stdin:   "采矿小龙\n",
+			wantAct: protocol.ActionActorClaim,
+			checkArgs: func(t *testing.T, req protocol.Request) {
+				if req.Args["display_name"] != "采矿小龙" {
+					t.Fatalf("unexpected claim display_name: %+v", req.Args)
+				}
+				col, _ := req.Args["color"].(map[string]any)
+				if col["r"] != float64(10) || col["g"] != float64(20) || col["b"] != float64(30) {
+					t.Fatalf("unexpected claim RGB color: %+v", req.Args["color"])
+				}
+			},
+		},
+	}
+
+	for _, tc := range validCases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(srv.Requests())
+			code, out, errOut := runCLI(tc.args, tc.stdin)
+			if code != exitcode.OK {
+				t.Fatalf("cmd failed: code=%d out=%q err=%q", code, out, errOut)
+			}
+			env := parseEnvelope(t, out)
+			if !env.OK {
+				t.Fatalf("expected ok=true envelope, got %s", out)
+			}
+			reqs := srv.Requests()
+			if len(reqs) <= before {
+				t.Fatalf("expected RCON request to be sent")
+			}
+			last := reqs[len(reqs)-1]
+			if last.Action != tc.wantAct {
+				t.Fatalf("last action=%q want=%q", last.Action, tc.wantAct)
+			}
+			tc.checkArgs(t, last)
+		})
+	}
+
+	reqsBeforeBad := len(srv.Requests())
+	badCases := []struct {
+		args  []string
+		stdin string
+	}{
+		{args: []string{"--data-dir", dataDir, "actor", "profile"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--args-json", `{}`}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--args-json", `{"op":"rotate","display_name":"x"}`}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--display-name", "a", "--display-name-file", "-"}, stdin: "b"},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--display-name", "a", "--clear-display-name"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--display-name", "   "}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--display-name-file", "-"}, stdin: "   \n"},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--color", "not-a-color"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--color", "10,20"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--color", "-1,20,30"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--color", "300,20,30"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--show-ai-tag=maybe"}},
+		{args: []string{"--data-dir", dataDir, "actor", "profile", "--args-file", "-", "--display-name-file", "-"}, stdin: `{"color":"cyan"}`},
+		{args: []string{"--data-dir", dataDir, "actor", "claim", "alpha", "--color", "unknown-hue"}},
+		{args: []string{"--data-dir", dataDir, "actor", "claim", "alpha", "--display-name", "a", "--display-name-file", "-"}, stdin: "b"},
+		{args: []string{"--data-dir", dataDir, "actor", "claim", "alpha", "--show-ai-tag=nope"}},
+	}
+	for _, tc := range badCases {
+		code, out, errOut := runCLI(tc.args, tc.stdin)
+		if code != exitcode.InvalidArgument {
+			t.Fatalf("bad cmd %v: got exit %d want %d (out=%q err=%q)", tc.args, code, exitcode.InvalidArgument, out, errOut)
+		}
+	}
+	if len(srv.Requests()) != reqsBeforeBad {
+		t.Fatalf("invalid profile/claim CLI invocations must fail fast before RCON (before=%d after=%d)", reqsBeforeBad, len(srv.Requests()))
 	}
 }

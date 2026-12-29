@@ -19,7 +19,7 @@ func printRootHelp(w io.Writer) {
   config     管理便携配置与 Factorio RCON 服务器列表（show / set / reset / server）
   ping       探活当前目标 Factorio RCON 服务器与模组状态
   emergency  触发或解除全局急停（stop / reset）
-  actor      角色租约与物理执行（list / claim / release / status / move / mine / craft / place / transfer / configure / construct / repair / vehicle / space-travel / say）
+  actor      角色租约与物理执行（list / claim / release / status / profile / move / mine / craft / place / transfer / configure / construct / repair / vehicle / space-travel / say）
   world      正交世界感知、双模视觉快照与标注（overview / observe / inspect / annotate / snapshot）
   events     查看与拉取游戏事件环（summary / poll）
   task       长任务等待、查询、取消、离线对账与队列提交（wait / status / cancel / resume / uncertain / queue）

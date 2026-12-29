@@ -211,6 +211,7 @@ function M.run_visual_tests(st, surface, force)
   run_visual_scene_test(st, surface, force)
   run_world_screenshot_test(st)
   run_chat_and_bubble_test(st)
+  M.run_actor_display_profile_test(st, surface, force)
 end
 
 local function colors_differ(c1, c2)
@@ -264,6 +265,198 @@ local function release_marker_actor(actor_id, epoch, rid)
     action = "actor_release",
     args = { destroy = true }
   })
+end
+
+local function color_near(c, r, g, b)
+  return type(c) == "table"
+    and math.abs((c.r or 0) - r) <= 0.03
+    and math.abs((c.g or 0) - g) <= 0.03
+    and math.abs((c.b or 0) - b) <= 0.03
+end
+
+local function find_actor_entry(list, actor_id)
+  for _, item in ipairs(list or {}) do
+    if item.actor_id == actor_id then
+      return item
+    end
+  end
+  return nil
+end
+
+function M.run_actor_display_profile_test(st, surface, force)
+  local c1 = H.rpc({
+    v = 1, rid = "st4-prof-claim1", action = "actor_claim",
+    args = { actor_id = "prof_a", position = { x = -12, y = -8 } }
+  })
+  local ep = c1 and c1.ok and c1.data and c1.data.epoch or nil
+  local unit = c1 and c1.ok and c1.data and c1.data.unit_number or nil
+  local char = unit and H.find_character_by_unit(surface, unit) or nil
+  if not (ep and char and char.valid) then
+    H.record(st, "actor_display_profile_decoupling", false, "failed to claim prof_a")
+    return
+  end
+
+  -- 1) Default legacy actor without custom display_name shows "[AI] prof_a" everywhere.
+  local s0 = H.rpc({ v = 1, rid = "st4-prof-s0", actor_id = "prof_a", action = "actor_status" })
+  local say0 = H.rpc({
+    v = 1, rid = "st4-prof-say0", actor_id = "prof_a", epoch = ep, action = "actor_say",
+    args = { message = "legacy hello", bubble = false }
+  })
+  local legacy_ok = c1.data.display_name == "prof_a" and c1.data.label == "[AI] prof_a" and c1.data.show_ai_tag == true
+    and s0 and s0.ok and s0.data.display_name == "prof_a" and s0.data.label == "[AI] prof_a"
+    and find_marker_nameplate(char, "[AI] prof_a") ~= nil
+    and find_chart_tag_by_text(force, surface, "[AI] prof_a") ~= nil
+    and say0 and say0.ok and say0.data.actor_id == "prof_a"
+    and say0.data.display_name == "prof_a" and say0.data.label == "[AI] prof_a"
+
+  -- Place an owned building to prove building ownership survives display profile updates.
+  char.insert({ name = "wooden-chest", count = 1 })
+  local chest_pos = { x = math.floor(char.position.x) + 2.5, y = math.floor(char.position.y) + 0.5 }
+  local placed = H.rpc({
+    v = 1, rid = "st4-prof-place", actor_id = "prof_a", epoch = ep, action = "actor_place",
+    args = { name = "wooden-chest", position = chest_pos }
+  })
+  local owned_unit = placed and placed.ok and placed.data and placed.data.unit_number or nil
+
+  -- 2) In-place set_profile with Chinese name + coral color + show_ai_tag=false updates all surfaces same tick.
+  local es0 = H.rpc({ v = 1, rid = "st4-prof-es0", actor_id = "prof_a", action = "events_summary" })
+  local seq0 = es0 and es0.ok and es0.data and es0.data.actor and es0.data.actor.latest_seq or 0
+  local p1 = H.rpc({
+    v = 1, rid = "st4-prof-set1", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = "铁匠晶晶", color = "coral", show_ai_tag = false }
+  })
+  local list1 = H.rpc({ v = 1, rid = "st4-prof-list1", action = "actor_list" })
+  local stat1 = H.rpc({ v = 1, rid = "st4-prof-stat1", actor_id = "prof_a", action = "actor_status" })
+  local say1 = H.rpc({
+    v = 1, rid = "st4-prof-say1", actor_id = "prof_a", epoch = ep, action = "actor_say",
+    args = { message = "改名成功", bubble = false }
+  })
+  local vis1 = H.rpc({
+    v = 1, rid = "st4-prof-vis1", actor_id = "prof_a", action = "world_visual_scene",
+    args = { center = char.position, width = 12, height = 12 }
+  })
+  local epoll1 = H.rpc({
+    v = 1, rid = "st4-prof-ev1", actor_id = "prof_a", action = "events_poll",
+    args = { scope = "actor", since_actor_seq = seq0, limit = 20 }
+  })
+  local prof_ev_ok = false
+  for _, ev in ipairs((epoll1 and epoll1.ok and epoll1.data and epoll1.data.actor and epoll1.data.actor.events) or {}) do
+    if ev.kind == "actor_profile_updated" and ev.data and ev.data.actor_id == "prof_a"
+      and ev.data.display_name == "铁匠晶晶" and ev.data.label == "铁匠晶晶" and ev.data.show_ai_tag == false then
+      prof_ev_ok = true
+      break
+    end
+  end
+  local np1 = find_marker_nameplate(char, "铁匠晶晶")
+  local tag1 = find_chart_tag_by_text(force, surface, "铁匠晶晶")
+  local list_entry1 = find_actor_entry(list1 and list1.ok and list1.data and list1.data.actors, "prof_a")
+  local vis_entry1 = find_actor_entry(vis1 and vis1.ok and vis1.data and vis1.data.actors, "prof_a")
+  local own_decon = owned_unit and H.rpc({
+    v = 1, rid = "st4-prof-decon", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "deconstruct", unit_number = owned_unit }
+  })
+  local chest_ent = surface.find_entity("wooden-chest", chest_pos)
+  if chest_ent and chest_ent.valid then chest_ent.destroy() end
+
+  local update_ok = p1 and p1.ok and p1.data.actor_id == "prof_a" and p1.data.display_name == "铁匠晶晶"
+    and p1.data.label == "铁匠晶晶" and p1.data.show_ai_tag == false and color_near(p1.data.color, 1.0, 0.42, 0.35)
+    and list_entry1 ~= nil and list_entry1.display_name == "铁匠晶晶" and list_entry1.label == "铁匠晶晶" and list_entry1.epoch == ep
+    and stat1 and stat1.ok and stat1.data.epoch == ep and stat1.data.display_name == "铁匠晶晶" and stat1.data.label == "铁匠晶晶"
+    and np1 ~= nil and color_near(np1.color, 1.0, 0.42, 0.35) and color_near(char.color, 1.0, 0.42, 0.35)
+    and tag1 ~= nil and find_chart_tag_by_text(force, surface, "[AI] prof_a") == nil
+    and say1 and say1.ok and say1.data.actor_id == "prof_a" and say1.data.display_name == "铁匠晶晶" and say1.data.label == "铁匠晶晶"
+    and vis_entry1 ~= nil and vis_entry1.display_name == "铁匠晶晶" and vis_entry1.label == "铁匠晶晶"
+    and prof_ev_ok and own_decon and own_decon.ok and own_decon.data.marked == true
+
+  -- Toggle show_ai_tag back to true -> label becomes "[AI] 铁匠晶晶" same tick.
+  local p_tag_on = H.rpc({
+    v = 1, rid = "st4-prof-tagon", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", show_ai_tag = true }
+  })
+  local tag_on_ok = p_tag_on and p_tag_on.ok and p_tag_on.data.label == "[AI] 铁匠晶晶"
+    and find_marker_nameplate(char, "[AI] 铁匠晶晶") ~= nil
+    and find_chart_tag_by_text(force, surface, "[AI] 铁匠晶晶") ~= nil
+
+  -- 3) Rich-text injection neutralization + UTF-8 byte-safe truncation (48 bytes = 16 Chinese chars; never splits multi-byte char).
+  local p_rt = H.rpc({
+    v = 1, rid = "st4-prof-rt", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = "[img=item/iron-plate]铁匠", show_ai_tag = false }
+  })
+  local rt_np_ok = find_marker_nameplate(char, "(img=item/iron-plate)铁匠") ~= nil
+  local long_cn = string.rep("龙", 20) -- 60 UTF-8 bytes -> must truncate cleanly to 16 chars (48 bytes)
+  local p_utf8 = H.rpc({
+    v = 1, rid = "st4-prof-utf8", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = long_cn, show_ai_tag = false }
+  })
+  local utf8_np_ok = find_marker_nameplate(char, string.rep("龙", 16)) ~= nil
+  local boundary_cn = string.rep("龙", 15) .. "A" .. "龙" -- 45 + 1 + 3 = 49 bytes -> must stop at 46 bytes
+  local p_utf8_edge = H.rpc({
+    v = 1, rid = "st4-prof-utf8-edge", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = boundary_cn, show_ai_tag = false }
+  })
+  local sanitize_ok = p_rt and p_rt.ok and p_rt.data.display_name == "(img=item/iron-plate)铁匠"
+    and rt_np_ok
+    and p_utf8 and p_utf8.ok and p_utf8.data.display_name == string.rep("龙", 16) and #p_utf8.data.display_name == 48
+    and utf8_np_ok
+    and p_utf8_edge and p_utf8_edge.ok and p_utf8_edge.data.display_name == (string.rep("龙", 15) .. "A") and #p_utf8_edge.data.display_name == 46
+
+  -- 4) Empty string & clear_display_name restore actor_id; invalid color / empty set_profile fail fast.
+  local p_empty = H.rpc({
+    v = 1, rid = "st4-prof-empty", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = "", show_ai_tag = true }
+  })
+  local p_set_again = H.rpc({
+    v = 1, rid = "st4-prof-again", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", display_name = "临时昵称" }
+  })
+  local p_clr = H.rpc({
+    v = 1, rid = "st4-prof-clr", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", clear_display_name = true }
+  })
+  local bad_col = H.rpc({
+    v = 1, rid = "st4-prof-badcol", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile", color = "not-a-color" }
+  })
+  local bad_noop = H.rpc({
+    v = 1, rid = "st4-prof-noop", actor_id = "prof_a", epoch = ep, action = "actor_configure",
+    args = { op = "set_profile" }
+  })
+  local clear_and_neg_ok = p_empty and p_empty.ok and p_empty.data.display_name == "prof_a" and p_empty.data.label == "[AI] prof_a"
+    and p_set_again and p_set_again.ok and p_set_again.data.display_name == "临时昵称"
+    and p_clr and p_clr.ok and p_clr.data.display_name == "prof_a" and p_clr.data.label == "[AI] prof_a"
+    and find_marker_nameplate(char, "[AI] prof_a") ~= nil
+    and find_chart_tag_by_text(force, surface, "[AI] prof_a") ~= nil
+    and bad_col and bad_col.ok == false and bad_col.error and bad_col.error.code == "INVALID_ARGUMENT" and bad_col.error.effect == "not_happened"
+    and bad_noop and bad_noop.ok == false and bad_noop.error and bad_noop.error.code == "INVALID_ARGUMENT" and bad_noop.error.effect == "not_happened"
+
+  -- 5) actor_claim directly with display_name/color/show_ai_tag + invalid claim color fails fast before spawning.
+  local bad_claim = H.rpc({
+    v = 1, rid = "st4-prof-badclaim", action = "actor_claim",
+    args = { actor_id = "prof_never", color = "invalid_hue" }
+  })
+  local bad_claim_stat = H.rpc({ v = 1, rid = "st4-prof-badstat", actor_id = "prof_never", action = "actor_status" })
+  local c2 = H.rpc({
+    v = 1, rid = "st4-prof-claim2", action = "actor_claim",
+    args = { actor_id = "prof_b", position = { x = -12, y = -12 }, display_name = "采矿小龙", color = "emerald", show_ai_tag = false }
+  })
+  local ep2 = c2 and c2.ok and c2.data and c2.data.epoch or nil
+  local char2 = c2 and c2.ok and c2.data and c2.data.unit_number and H.find_character_by_unit(surface, c2.data.unit_number) or nil
+  local claim_prof_ok = bad_claim and bad_claim.ok == false and bad_claim.error and bad_claim.error.code == "INVALID_ARGUMENT"
+    and bad_claim_stat and bad_claim_stat.ok == false and bad_claim_stat.error and bad_claim_stat.error.code == "ACTOR_NOT_FOUND"
+    and c2 and c2.ok and c2.data.actor_id == "prof_b" and c2.data.display_name == "采矿小龙"
+    and c2.data.label == "采矿小龙" and c2.data.show_ai_tag == false
+    and char2 ~= nil and color_near(char2.color, 0.20, 0.90, 0.45)
+    and find_marker_nameplate(char2, "采矿小龙") ~= nil
+    and find_chart_tag_by_text(force, surface, "采矿小龙") ~= nil
+
+  release_marker_actor("prof_a", ep, "st4-prof-rel-a")
+  release_marker_actor("prof_b", ep2, "st4-prof-rel-b")
+
+  local passed = legacy_ok and update_ok and tag_on_ok and sanitize_ok and clear_and_neg_ok and claim_prof_ok
+  H.record(st, "actor_display_profile_decoupling", passed,
+    string.format("legacy=%s update=%s tag_on=%s sanitize=%s clear_neg=%s claim=%s",
+      tostring(legacy_ok), tostring(update_ok), tostring(tag_on_ok),
+      tostring(sanitize_ok), tostring(clear_and_neg_ok), tostring(claim_prof_ok)))
 end
 
 function M.start_markers_test(st)
